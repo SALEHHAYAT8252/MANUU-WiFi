@@ -130,6 +130,13 @@ body {
   line-height: 1.55;
 }
 
+.download-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 .download-btn {
   display: inline-flex;
   align-items: center;
@@ -139,12 +146,17 @@ body {
   color: #ffffff;
   border: none;
   border-radius: 14px;
-  padding: 15px 28px;
-  font-size: 1.05rem;
+  padding: 15px 24px;
+  font-size: 1rem;
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 8px 20px rgba(2, 132, 199, 0.28);
   transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.download-btn-win {
+  background: linear-gradient(135deg, #10b981, #059669);
+  box-shadow: 0 8px 20px rgba(16, 185, 129, 0.25);
 }
 
 .download-btn:hover:not(:disabled) {

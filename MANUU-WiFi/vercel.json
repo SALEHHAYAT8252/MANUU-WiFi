@@ -15,6 +15,19 @@
           "value": "attachment; filename=\"MANUU-WiFi.apk\""
         }
       ]
+    },
+    {
+      "source": "/MANUU-WiFi.exe",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"MANUU-WiFi.exe\""
+        }
+      ]
     }
   ]
 }

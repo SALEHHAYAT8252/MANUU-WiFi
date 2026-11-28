@@ -36,14 +36,14 @@ export default function App() {
     fetchStats();
   }, []);
 
-  async function handleDownload() {
+  async function handleDownload(targetFile = 'MANUU-WiFi.apk') {
     if (downloading || !stats.apkAvailable) return;
     setDownloading(true);
 
     // Start direct CDN download immediately
     const link = document.createElement('a');
-    link.href = `/${stats.fileName || 'MANUU-WiFi.apk'}`;
-    link.download = stats.fileName || 'MANUU-WiFi.apk';
+    link.href = `/${targetFile}`;
+    link.download = targetFile;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -121,31 +121,50 @@ export default function App() {
             every room and keeps your session active before the 3-hour timeout.
           </p>
 
-          <button
-            className="download-btn"
-            onClick={handleDownload}
-            disabled={downloading || !stats.apkAvailable}
-          >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M12 3V15M12 15L7 10M12 15L17 10M4 19H20"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>
-              {downloading ? 'Starting Download...' : `Download ${stats.fileName}`}
-            </span>
-          </button>
+          <div className="download-actions">
+            <button
+              className="download-btn"
+              onClick={() => handleDownload('MANUU-WiFi.apk')}
+              disabled={downloading || !stats.apkAvailable}
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M12 3V15M12 15L7 10M12 15L17 10M4 19H20"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>
+                {downloading ? 'Starting Download...' : 'Download Android (.apk)'}
+              </span>
+            </button>
+
+            <button
+              className="download-btn download-btn-win"
+              onClick={() => handleDownload('MANUU-WiFi.exe')}
+              disabled={downloading}
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M12 3V15M12 15L7 10M12 15L17 10M4 19H20"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>Download Windows (.exe)</span>
+            </button>
+          </div>
 
           <div className="meta-row">
-            <span>Android 7.0+</span>
+            <span>Android 7.0+ ({formatBytes(stats.sizeBytes)})</span>
             <span>•</span>
-            <span>{formatBytes(stats.sizeBytes)}</span>
+            <span>Windows 10/11 (58 KB)</span>
             <span>•</span>
-            <span>100% Offline App</span>
+            <span>100% Offline Apps</span>
           </div>
 
           {error && <div className="notice">{error}</div>}
