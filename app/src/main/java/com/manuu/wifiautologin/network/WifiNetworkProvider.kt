@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import java.net.Inet4Address
 
 /**
  * Resolves the active Wi-Fi Network directly via ConnectivityManager so HTTP requests
@@ -40,6 +41,26 @@ object WifiNetworkProvider {
             ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    fun findWifiGatewayIp(context: Context, network: Network?): String? {
+        if (network == null) return null
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return null
+        val lp = cm.getLinkProperties(network) ?: return null
+        for (route in lp.routes) {
+            val gw = route.gateway
+            if (route.isDefaultRoute && gw is Inet4Address) {
+                return gw.hostAddress
+            }
+        }
+        for (route in lp.routes) {
+            val gw = route.gateway
+            if (gw is Inet4Address && !gw.isAnyLocalAddress && !gw.isLoopbackAddress) {
+                return gw.hostAddress
+            }
+        }
+        return null
     }
 
     /**

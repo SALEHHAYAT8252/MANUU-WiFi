@@ -548,9 +548,22 @@ object WifiAuthController {
                     )
                 }
 
+                val gatewayIp = WifiNetworkProvider.findWifiGatewayIp(appContext, wifiNetwork)
+                val fallbackPortals = buildList {
+                    prefs.lastPortalOrigin?.takeIf { it.isNotBlank() }?.let { origin ->
+                        add(origin)
+                        add("$origin/login?")
+                    }
+                    if (!gatewayIp.isNullOrBlank()) {
+                        add("http://$gatewayIp:1000")
+                        add("http://$gatewayIp:1000/login?")
+                        add("http://$gatewayIp/")
+                    }
+                }
                 val client = FortiGateClient(
                     wifiNetwork = wifiNetwork,
-                    portalBaseUrl = SecurePrefs.PORTAL_BASE_URL
+                    portalBaseUrl = SecurePrefs.PORTAL_BASE_URL,
+                    fallbackPortalUrls = fallbackPortals
                 )
                 localClient = client
                 activeClient = client
@@ -574,7 +587,17 @@ object WifiAuthController {
                         val now = System.currentTimeMillis()
                         val prevExpiry = prefs.sessionExpiresAtTimestamp
                         val sameMagic = outcome.magicToken.isNullOrBlank() || outcome.magicToken == prefs.lastMagicToken
-                        if (!outcome.keepAliveUrl.isNullOrBlank()) prefs.keepAliveUrl = outcome.keepAliveUrl
+                        if (!outcome.keepAliveUrl.isNullOrBlank()) {
+                            prefs.keepAliveUrl = outcome.keepAliveUrl
+                            try {
+                                val u = java.net.URI(outcome.keepAliveUrl)
+                                if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) {
+                                    val portPart = if (u.port > 0) ":${u.port}" else ""
+                                    prefs.lastPortalOrigin = "${u.scheme}://${u.host}$portPart"
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }
                         if (!outcome.logoutUrl.isNullOrBlank()) prefs.logoutUrl = outcome.logoutUrl
                         if (!outcome.magicToken.isNullOrBlank()) prefs.lastMagicToken = outcome.magicToken
                         prefs.lastKeepAliveTimestamp = now
@@ -612,7 +635,10 @@ object WifiAuthController {
                     }
 
                     is FortiGateClient.AuthOutcome.Error -> {
-                        publish(appContext, SecurePrefs.STATE_ERROR, outcome.reason, false, 0L)
+                        prefs.clearSessionUrls()
+                        // Keep serviceEnabled = true so background monitoring automatically retries when portal recovers.
+                        publish(appContext, SecurePrefs.STATE_ERROR, outcome.reason, true, 0L)
+                        scheduleAutoRetryAfterTransientError(appContext, expectedGeneration ?: authGeneration)
                     }
                 }
             } catch (e: CancellationException) {
@@ -621,18 +647,34 @@ object WifiAuthController {
                 if (expectedGeneration != null && expectedGeneration != authGeneration) return
                 val prefs = SecurePrefs(appContext)
                 if (prefs.serviceEnabled) {
+                    prefs.clearSessionUrls()
                     publish(
                         appContext,
                         SecurePrefs.STATE_ERROR,
                         t.message ?: "Connection error",
-                        false,
+                        true,
                         0L
                     )
+                    scheduleAutoRetryAfterTransientError(appContext, expectedGeneration ?: authGeneration)
                 }
             } finally {
                 if (activeClient === localClient) {
                     activeClient = null
                 }
+            }
+        }
+    }
+
+    private fun scheduleAutoRetryAfterTransientError(appContext: Context, gen: Long) {
+        scope.launch {
+            kotlinx.coroutines.delay(10_000L)
+            if (gen != authGeneration) return@launch
+            val prefs = SecurePrefs(appContext)
+            if (!prefs.serviceEnabled || credentialsRejected || !prefs.hasCredentials()) return@launch
+            if (!WifiScannerHelper.isWifiEnabled(appContext)) return@launch
+            if (WifiNetworkProvider.findActiveWifiNetwork(appContext) == null) return@launch
+            if (_uiState.value.state == SecurePrefs.STATE_ERROR) {
+                triggerAsyncCheck(appContext, delayMs = 0L, silentIfActive = true)
             }
         }
     }

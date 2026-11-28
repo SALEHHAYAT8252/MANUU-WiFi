@@ -19,7 +19,8 @@ import java.util.concurrent.TimeUnit
  */
 class FortiGateClient(
     private val wifiNetwork: Network? = null,
-    private val portalBaseUrl: String = "http://10.140.0.100:1000"
+    private val portalBaseUrl: String = "http://10.140.0.100:1000",
+    private val fallbackPortalUrls: List<String> = emptyList()
 ) {
 
     sealed class AuthOutcome {
@@ -44,10 +45,10 @@ class FortiGateClient(
 
     private val client: OkHttpClient by lazy {
         val builder = OkHttpClient.Builder()
-            .connectTimeout(1500, TimeUnit.MILLISECONDS)
-            .readTimeout(2000, TimeUnit.MILLISECONDS)
-            .writeTimeout(2000, TimeUnit.MILLISECONDS)
-            .callTimeout(3000, TimeUnit.MILLISECONDS)
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(3000, TimeUnit.MILLISECONDS)
+            .writeTimeout(2500, TimeUnit.MILLISECONDS)
+            .callTimeout(5000, TimeUnit.MILLISECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
 
@@ -62,12 +63,12 @@ class FortiGateClient(
                     if (Regex("""^\d{1,3}(\.\d{1,3}){3}$""").matches(hostname)) {
                         return listOf(InetAddress.getByName(hostname))
                     }
-                    // Strictly bound Wi-Fi DNS lookup to 1.2s so blocked campus DNS never stalls login.
+                    // Bound Wi-Fi DNS lookup to 2.0s so slow campus resolvers succeed while dead DNS still fails cleanly.
                     val future = DNS_EXECUTOR.submit(Callable {
                         wifiNetwork.getAllByName(hostname).toList()
                     })
                     return try {
-                        future.get(1200, TimeUnit.MILLISECONDS)
+                        future.get(2000, TimeUnit.MILLISECONDS)
                     } catch (t: Throwable) {
                         future.cancel(true)
                         throw UnknownHostException("Wi-Fi DNS timeout for $hostname")
@@ -115,16 +116,28 @@ class FortiGateClient(
                 when (val keepAliveOutcome = refreshKeepAlive(savedKeepAliveUrl)) {
                     is KeepAliveCheck.Alive -> {
                         val captive = detectCaptivePortalOrOnline()
-                        return when (captive) {
+                        when (captive) {
                             is ProbeResult.CaptiveLogin ->
-                                performLoginAtUrl(captive.loginUrl, username, password)
-                            else -> AuthOutcome.Authenticated(
-                                keepAliveUrl = keepAliveOutcome.keepAliveUrl,
-                                logoutUrl = keepAliveOutcome.logoutUrl,
-                                magicToken = extractMagicFromUrl(keepAliveOutcome.keepAliveUrl),
-                                remainingSeconds = keepAliveOutcome.remainingSeconds,
-                                detail = "Connected"
-                            )
+                                return performLoginAtUrl(captive.loginUrl, username, password)
+                            is ProbeResult.Online ->
+                                return AuthOutcome.Authenticated(
+                                    keepAliveUrl = keepAliveOutcome.keepAliveUrl,
+                                    logoutUrl = keepAliveOutcome.logoutUrl,
+                                    magicToken = extractMagicFromUrl(keepAliveOutcome.keepAliveUrl),
+                                    remainingSeconds = keepAliveOutcome.remainingSeconds,
+                                    detail = "Connected"
+                                )
+                            is ProbeResult.Unknown -> {
+                                if (waitForRealInternet()) {
+                                    return AuthOutcome.Authenticated(
+                                        keepAliveUrl = keepAliveOutcome.keepAliveUrl,
+                                        logoutUrl = keepAliveOutcome.logoutUrl,
+                                        magicToken = extractMagicFromUrl(keepAliveOutcome.keepAliveUrl),
+                                        remainingSeconds = keepAliveOutcome.remainingSeconds,
+                                        detail = "Connected"
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -138,7 +151,7 @@ class FortiGateClient(
                 }
             }
 
-            // 2. Fast probe (zero-DNS IP probe first, then gstatic 204).
+            // 2. Fast probe (IP probe + standard captive probes).
             when (val probe = detectCaptivePortalOrOnline()) {
                 is ProbeResult.CaptiveLogin -> performLoginAtUrl(probe.loginUrl, username, password)
                 is ProbeResult.Online -> AuthOutcome.AlreadyOnline(
@@ -147,9 +160,21 @@ class FortiGateClient(
                     detail = "Connected"
                 )
                 is ProbeResult.Unknown -> {
-                    val directLogin = inspectUrlForLogin(portalBaseUrl)
-                    if (directLogin is ProbeResult.CaptiveLogin) {
-                        performLoginAtUrl(directLogin.loginUrl, username, password)
+                    val directTargets = (
+                        listOf(portalBaseUrl, "$portalBaseUrl/login?") + fallbackPortalUrls
+                        ).distinct()
+                    for (candidateUrl in directTargets) {
+                        val directLogin = inspectUrlForLogin(candidateUrl)
+                        if (directLogin is ProbeResult.CaptiveLogin) {
+                            return performLoginAtUrl(directLogin.loginUrl, username, password)
+                        }
+                    }
+                    if (waitForRealInternet()) {
+                        AuthOutcome.AlreadyOnline(
+                            keepAliveUrl = savedKeepAliveUrl,
+                            remainingSeconds = null,
+                            detail = "Connected"
+                        )
                     } else {
                         AuthOutcome.Error("Campus Wi-Fi portal not reachable.")
                     }
@@ -283,9 +308,9 @@ class FortiGateClient(
                                 return ProbeResult.CaptiveLogin(htmlRedirect)
                             htmlRedirect != null -> htmlRedirect
                             body.contains("<form", ignoreCase = true) &&
-                                body.contains("password", ignoreCase = true) &&
-                                (currentUrl.startsWith(portalBaseUrl, ignoreCase = true) ||
-                                    isCampusOrPrivateHost(parsedUrl.host)) ->
+                                (body.contains("password", ignoreCase = true) ||
+                                    body.contains("fgtauth", ignoreCase = true) ||
+                                    body.contains("4Tredir", ignoreCase = true)) ->
                                 return ProbeResult.CaptiveLogin(currentUrl)
                             else -> null
                         }
@@ -304,22 +329,39 @@ class FortiGateClient(
     }
 
     private fun isInternetReachableFast(): Boolean {
-        return try {
-            val request = Request.Builder()
-                .url("http://connectivitycheck.gstatic.com/generate_204")
-                .header("Cache-Control", "no-cache")
-                .get()
-                .build()
-            client.newCall(request).execute().use { it.code == 204 }
-        } catch (_: Throwable) {
-            false
+        val urls = listOf(
+            "http://connectivitycheck.gstatic.com/generate_204",
+            "http://detectportal.firefox.com/success.txt"
+        )
+        for (url in urls) {
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Cache-Control", "no-cache")
+                    .get()
+                    .build()
+                client.newCall(request).execute().use { resp ->
+                    if (resp.code == 204) return true
+                    if (url.contains("detectportal") && resp.code in 200..299) {
+                        val txt = resp.body?.string()?.trim().orEmpty()
+                        if (txt.equals("success", ignoreCase = true)) return true
+                    }
+                }
+            } catch (_: Throwable) {
+            }
         }
+        return false
     }
 
     private fun waitForRealInternet(): Boolean {
         if (isInternetReachableFast()) return true
         try {
-            Thread.sleep(350L)
+            Thread.sleep(450L)
+        } catch (_: InterruptedException) {
+        }
+        if (isInternetReachableFast()) return true
+        try {
+            Thread.sleep(750L)
         } catch (_: InterruptedException) {
         }
         return isInternetReachableFast()
@@ -340,13 +382,16 @@ class FortiGateClient(
                 val location = response.header("Location")
                 if (location != null && location.contains("keepalive", ignoreCase = true)) {
                     val keepAlive = resolveUrl(loginUrl, location)
-                    return AuthOutcome.Authenticated(
-                        keepAliveUrl = keepAlive,
-                        logoutUrl = keepAlive.replace("/keepalive?", "/logout?"),
-                        magicToken = extractMagicFromUrl(keepAlive),
-                        remainingSeconds = THREE_HOURS_SECONDS,
-                        detail = "Connected"
-                    )
+                    if (waitForRealInternet()) {
+                        return AuthOutcome.Authenticated(
+                            keepAliveUrl = keepAlive,
+                            logoutUrl = keepAlive.replace("/keepalive?", "/logout?"),
+                            magicToken = extractMagicFromUrl(keepAlive),
+                            remainingSeconds = THREE_HOURS_SECONDS,
+                            detail = "Connected"
+                        )
+                    }
+                    return AuthOutcome.Error("Portal responded, but Wi-Fi has no internet yet. Retrying...")
                 }
                 response.body?.string().orEmpty()
             }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 21,
-  "versionName": "1.2.9",
+  "versionCode": 22,
+  "versionName": "1.3.0",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
   "windowsUrl": "https://manuuwifi.vercel.app/MANUU-WiFi-Windows.zip",
-  "notes": "Redesigned Select Wi-Fi picker with card UI and graphical filled/empty mobile signal strength bars."
+  "notes": "Fixed post-login 'portal not reachable' and YouTube/website stalls via DHCP gateway discovery, 20-min keepalive refresh, and automatic retry recovery."
 }

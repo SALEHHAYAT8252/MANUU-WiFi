@@ -416,11 +416,11 @@ class WifiKeepAliveService : Service() {
     private fun restartPeriodicLoop() {
         periodicJob?.cancel()
         periodicJob = serviceScope.launch {
-            val intervalMs = SecurePrefs.AUTO_KEEPALIVE_MINUTES * 60L * 1000L
+            val intervalMs = 20L * 60L * 1000L
             while (isActive && prefs.serviceEnabled) {
                 delay(intervalMs)
                 if (prefs.serviceEnabled && !WifiAuthController.credentialsRejected) {
-                    WifiAuthController.runCheckBlocking(this@WifiKeepAliveService)
+                    WifiAuthController.runCheckBlocking(this@WifiKeepAliveService, silentIfActive = true)
                 }
             }
         }

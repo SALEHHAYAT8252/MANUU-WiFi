@@ -21,8 +21,8 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.2.9',
-    versionCode: 21,
+    version: '1.3.0',
+    versionCode: 22,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +30,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Redesigned Select Wi-Fi picker with card UI and graphical filled/empty mobile signal strength bars.'
+    'Fixed post-login \'portal not reachable\' and YouTube/website stalls via DHCP gateway discovery, 20-min keepalive refresh, and automatic retry recovery.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');

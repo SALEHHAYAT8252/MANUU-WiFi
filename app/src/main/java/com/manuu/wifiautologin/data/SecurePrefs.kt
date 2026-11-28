@@ -100,6 +100,12 @@ class SecurePrefs(context: Context) {
             statePrefs.edit().putString(KEY_LAST_MAGIC, value).apply()
         }
 
+    var lastPortalOrigin: String?
+        get() = statePrefs.getString(KEY_LAST_PORTAL_ORIGIN, null)
+        set(value) {
+            statePrefs.edit().putString(KEY_LAST_PORTAL_ORIGIN, value).apply()
+        }
+
     fun getKnownCampusSsids(): Set<String> {
         return statePrefs.getStringSet(KEY_KNOWN_CAMPUS_SSIDS, emptySet()).orEmpty()
     }
@@ -152,6 +158,7 @@ class SecurePrefs(context: Context) {
         private const val KEY_LAST_KEEPALIVE_TS = "last_keepalive_ts"
         private const val KEY_SESSION_EXPIRES_TS = "session_expires_ts"
         private const val KEY_LAST_MAGIC = "last_magic"
+        private const val KEY_LAST_PORTAL_ORIGIN = "last_portal_origin"
         private const val KEY_KNOWN_CAMPUS_SSIDS = "known_campus_ssids"
         private const val KEY_PROMPTED_PERMS = "prompted_startup_perms"
     }
