@@ -427,16 +427,16 @@
                 android:focusable="true"
                 android:foreground="?attr/selectableItemBackground"
                 app:cardBackgroundColor="@color/card_bg"
-                app:cardCornerRadius="18dp"
-                app:cardElevation="0dp"
-                app:strokeColor="@color/card_stroke"
+                app:cardCornerRadius="10dp"
+                app:cardElevation="0.5dp"
+                app:strokeColor="#93C5FD"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="16dp">
+                    android:padding="15dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -487,21 +487,32 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/tvMainDeveloperLinkedin"
+                    <LinearLayout
+                        android:id="@+id/btnMainDeveloperLinkedin"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:background="@drawable/bg_status_pill"
-                        android:backgroundTint="#E0F2FE"
-                        android:ellipsize="middle"
-                        android:paddingHorizontal="12dp"
-                        android:paddingVertical="8dp"
-                        android:singleLine="true"
-                        android:text="@string/developer_linkedin_chip"
-                        android:textColor="@color/brand_cyan_dark"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        android:background="@drawable/bg_linkedin_pill"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="14dp"
+                        android:paddingVertical="10dp">
+
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:contentDescription="LinkedIn"
+                            android:src="@drawable/ic_linkedin_logo" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="@string/developer_linkedin_cta"
+                            android:textColor="@color/white"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

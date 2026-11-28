@@ -67,8 +67,8 @@ const HOW_TO_USE_CARDS = [
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.3.3',
-    versionCode: 25,
+    version: '1.3.4',
+    versionCode: 26,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -76,7 +76,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Card-based How to Use guide in app & web, Developer card (Saleh Hayat, MCA 2nd Year) with LinkedIn, graphical signal bars, and 45s stall watchdog.'
+    'Wider Help & Developer cards with LinkedIn logo button and cleaner crisp borders across Android and web.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
