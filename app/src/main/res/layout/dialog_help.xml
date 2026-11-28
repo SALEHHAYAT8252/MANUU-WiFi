@@ -4,14 +4,16 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:fadeScrollbars="false"
-    android:overScrollMode="ifContentScrolls">
+    android:overScrollMode="ifContentScrolls"
+    android:scrollbarStyle="outsideOverlay">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="6dp"
+        android:paddingStart="8dp"
         android:paddingTop="10dp"
+        android:paddingEnd="16dp"
         android:paddingBottom="6dp">
 
         <!-- Hero Banner Card -->

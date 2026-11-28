@@ -67,8 +67,8 @@ const HOW_TO_USE_CARDS = [
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.3.6',
-    versionCode: 28,
+    version: '1.3.7',
+    versionCode: 29,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -76,7 +76,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Set 2dp/2px corner radius on outer Help card container while keeping internal cards smoothly rounded.'
+    'Increased right spacing inside Help dialog so cards do not touch the vertical scrollbar.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
