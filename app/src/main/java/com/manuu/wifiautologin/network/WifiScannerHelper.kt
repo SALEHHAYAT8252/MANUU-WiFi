@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.MacAddress
 import android.net.NetworkCapabilities
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiConfiguration
@@ -181,17 +182,24 @@ object WifiScannerHelper {
         val scanned = scanAvailableNetworks(context, triggerNewScan = true)
         if (scanned.isEmpty()) return null
 
-        registerPrioritizedCampusSuggestions(context, scanned, isCampusSsid = isCampusSsid)
-
-        return scanned.firstOrNull { candidate ->
-            isCampusSsid(candidate.ssid) &&
-                candidate.isOpenNetwork &&
-                candidate.rssi >= -68 &&
-                (candidate.ssid != current.ssid ||
-                    (candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900)) &&
-                (candidate.score >= (current.rssi + 8) ||
-                    (candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900 && candidate.rssi >= -68))
+        val candidates = scanned.filter { candidate ->
+            val eligibleNetwork = isCampusSsid(candidate.ssid) || candidate.isOpenNetwork
+            val differentTarget = candidate.ssid != current.ssid ||
+                (!candidate.bssid.equals(current.bssid, ignoreCase = true) &&
+                    candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900)
+            val muchStronger = candidate.rssi >= -70 && (
+                candidate.score >= (current.rssi + 8) ||
+                    (candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900 && candidate.rssi >= -72)
+                )
+            eligibleNetwork && differentTarget && muchStronger
         }
+
+        return candidates
+            .sortedWith(
+                compareByDescending<ScannedWifiNetwork> { isCampusSsid(it.ssid) }
+                    .thenByDescending { it.score }
+            )
+            .firstOrNull()
     }
 
     @Suppress("DEPRECATION")
@@ -302,7 +310,11 @@ object WifiScannerHelper {
      */
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
-    fun requestSwitchToNetwork(context: Context, target: ScannedWifiNetwork): Boolean {
+    fun requestSwitchToNetwork(
+        context: Context,
+        target: ScannedWifiNetwork,
+        currentSsid: String? = null
+    ): Boolean {
         val appContext = context.applicationContext
         val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return false
 
@@ -312,13 +324,27 @@ object WifiScannerHelper {
                 return false
             }
             return try {
-                val suggestion = WifiNetworkSuggestion.Builder()
+                val builder = WifiNetworkSuggestion.Builder()
                     .setSsid(target.ssid)
                     .setPriority(100)
-                    .build()
+                    .setIsAppInteractionRequired(false)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    builder.setIsInitialAutojoinEnabled(true)
+                }
+                if (target.ssid == currentSsid && target.bssid.isNotBlank()) {
+                    try {
+                        builder.setBssid(MacAddress.fromString(target.bssid))
+                    } catch (_: Throwable) {
+                    }
+                }
                 wm.removeNetworkSuggestions(emptyList())
-                val status = wm.addNetworkSuggestions(listOf(suggestion))
-                status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS
+                val status = wm.addNetworkSuggestions(listOf(builder.build()))
+                if (status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS) {
+                    lastSuggestedKey = "switch:${target.ssid}:${target.bssid}"
+                    true
+                } else {
+                    false
+                }
             } catch (_: Throwable) {
                 false
             }

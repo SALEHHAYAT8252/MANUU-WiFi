@@ -263,8 +263,14 @@ object WifiAuthController {
 
     fun evaluateWifiHealthAsync(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
+        val quickCurrent = WifiScannerHelper.getCurrentWifiStatus(appContext)
+        val minIntervalMs = if (quickCurrent != null && (quickCurrent.isLowSignal || quickCurrent.frequencyMhz < 4900)) {
+            6_000L
+        } else {
+            15_000L
+        }
         val now = System.currentTimeMillis()
-        if (!force && now - lastSignalScanAtMs < 15_000L) return
+        if (!force && now - lastSignalScanAtMs < minIntervalMs) return
         lastSignalScanAtMs = now
 
         scope.launch {
@@ -285,22 +291,34 @@ object WifiAuthController {
 
                 val onCampusWifi = current != null && prefs.isKnownOrManuuSsid(current.ssid)
                 if (onCampusWifi && WifiScannerHelper.hasLocationPermission(appContext)) {
-                    val scanned = WifiScannerHelper.scanAvailableNetworks(appContext, triggerNewScan = true)
-                    WifiScannerHelper.registerPrioritizedCampusSuggestions(
-                        context = appContext,
-                        scanned = scanned,
-                        fallbackKnownSsids = knownSsids,
-                        isCampusSsid = { ssid -> prefs.isKnownOrManuuSsid(ssid) }
-                    )
-
                     if (current!!.isLowSignal || current.frequencyMhz < 4900) {
                         stronger = WifiScannerHelper.findStrongerAlternative(
                             appContext,
                             current
                         ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
                         if (stronger != null) {
-                            WifiScannerHelper.requestSwitchToNetwork(appContext, stronger)
+                            WifiScannerHelper.requestSwitchToNetwork(
+                                appContext,
+                                stronger,
+                                currentSsid = current.ssid
+                            )
+                        } else {
+                            val scanned = WifiScannerHelper.scanAvailableNetworks(appContext, triggerNewScan = false)
+                            WifiScannerHelper.registerPrioritizedCampusSuggestions(
+                                context = appContext,
+                                scanned = scanned,
+                                fallbackKnownSsids = knownSsids,
+                                isCampusSsid = { ssid -> prefs.isKnownOrManuuSsid(ssid) }
+                            )
                         }
+                    } else {
+                        val scanned = WifiScannerHelper.scanAvailableNetworks(appContext, triggerNewScan = true)
+                        WifiScannerHelper.registerPrioritizedCampusSuggestions(
+                            context = appContext,
+                            scanned = scanned,
+                            fallbackKnownSsids = knownSsids,
+                            isCampusSsid = { ssid -> prefs.isKnownOrManuuSsid(ssid) }
+                        )
                     }
                 }
                 val signalInfo = buildSignalSummary(appContext, stronger)
@@ -401,6 +419,11 @@ object WifiAuthController {
 
                     is FortiGateClient.AuthOutcome.AlreadyOnline -> {
                         credentialsRejected = false
+                        WifiScannerHelper.getCurrentWifiStatus(appContext)?.ssid?.let { ssid ->
+                            if (ssid.contains("manuu", ignoreCase = true) || !prefs.keepAliveUrl.isNullOrBlank()) {
+                                prefs.addKnownCampusSsid(ssid)
+                            }
+                        }
                         val now = System.currentTimeMillis()
                         prefs.lastKeepAliveTimestamp = now
                         val expires = if (prefs.sessionExpiresAtTimestamp > now) {
@@ -409,6 +432,7 @@ object WifiAuthController {
                             now + SecurePrefs.THREE_HOURS_MS
                         }
                         publish(appContext, SecurePrefs.STATE_ACTIVE, "Connected", true, expires)
+                        evaluateWifiHealthAsync(appContext, force = true)
                     }
 
                     is FortiGateClient.AuthOutcome.InvalidCredentials -> {

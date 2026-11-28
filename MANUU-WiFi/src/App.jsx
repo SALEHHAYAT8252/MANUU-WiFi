@@ -21,8 +21,8 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.2.2',
-    versionCode: 14,
+    version: '1.2.3',
+    versionCode: 15,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +30,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Fixed Stop-then-Login/Save Credential flicker & delay, and added automatic Wi-Fi disconnect/roam scanning and reconnection.'
+    'Upgraded low-signal high-speed Wi-Fi auto-switch, 5 GHz BSSID preference, and foreground switch prompt on Android 10+.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');

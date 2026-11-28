@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var promptedUpdateCode: Long = -1L
     private var isCheckingUpdate: Boolean = false
     private var pendingWifiSelectionPrompt: Boolean = false
+    private var promptedSwitchTargetKey: String? = null
 
     private val locationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -348,6 +349,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun maybePromptStrongerWifiSwitch(stronger: WifiScannerHelper.ScannedWifiNetwork) {
+        val current = WifiScannerHelper.getCurrentWifiStatus(this)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("High-Speed Wi-Fi Available")
+            .setMessage(
+                "Current Wi-Fi signal is low. Android 10+ requires your confirmation to switch away from a saved network.\n\n" +
+                    "Faster network: ${stronger.ssid} (${stronger.bandLabel}, ${stronger.rssi} dBm)"
+            )
+            .setPositiveButton("Switch Now") { _, _ ->
+                handleUserSelectedWifi(stronger, current)
+            }
+            .setNegativeButton("Keep Current", null)
+            .show()
+    }
+
     private fun openWebsite() {
         try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.website_url)))
@@ -568,6 +584,17 @@ class MainActivity : AppCompatActivity() {
             (ui.state == SecurePrefs.STATE_ACTIVE || ui.state == SecurePrefs.STATE_IDLE)
         ) {
             pendingWifiSelectionPrompt = false
+        }
+
+        val stronger = ui.strongerSuggestion
+        if (ui.isLowSignal && stronger != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val switchKey = "${stronger.ssid}|${stronger.bandLabel}"
+            if (promptedSwitchTargetKey != switchKey && !isFinishing && !isDestroyed) {
+                promptedSwitchTargetKey = switchKey
+                maybePromptStrongerWifiSwitch(stronger)
+            }
+        } else if (!ui.isLowSignal) {
+            promptedSwitchTargetKey = null
         }
 
         val isConnectedOrConnecting =
