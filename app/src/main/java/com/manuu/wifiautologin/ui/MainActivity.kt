@@ -473,25 +473,19 @@ class MainActivity : AppCompatActivity() {
         networks: List<WifiScannerHelper.ScannedWifiNetwork>,
         current: WifiScannerHelper.CurrentWifiStatus?
     ) {
+        val dialogView = layoutInflater.inflate(R.layout.dialog_wifi_picker, null)
+        val tvSubtitle = dialogView.findViewById<android.widget.TextView>(R.id.tvPickerSubtitle)
+        val container = dialogView.findViewById<android.widget.LinearLayout>(R.id.wifiCardsContainer)
 
-        val labels = networks.map { net ->
-            val currentMark = if (current != null && current.ssid == net.ssid) " [Current]" else ""
-            val security = if (net.isOpenNetwork) "Open" else "Secured"
-            "${net.ssid}$currentMark\n${net.bandLabel} • ${net.rssi} dBm (${net.qualityLabel}) • $security"
-        }.toTypedArray()
-
-        val currentLine = if (current != null) {
-            "Current: ${current.ssid} (${current.bandLabel}, ${current.rssi} dBm - ${current.qualityLabel})"
+        tvSubtitle.text = if (current != null) {
+            "Current: ${current.ssid} (${current.bandLabel} • ${current.qualityLabel})"
         } else {
-            "Select a high-power Wi-Fi below:"
+            "Select a Wi-Fi card below:"
         }
 
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Select Wi-Fi Network")
-            .setItems(labels) { _, which ->
-                val chosen = networks[which]
-                handleUserSelectedWifi(chosen, current)
-            }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("Available Wi-Fi Networks")
+            .setView(dialogView)
             .setNeutralButton("System Wi-Fi Panel") { _, _ ->
                 WifiScannerHelper.openSystemWifiPicker(this)
             }
@@ -506,8 +500,63 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            .show()
-        Toast.makeText(this, currentLine, Toast.LENGTH_SHORT).show()
+            .create()
+
+        for (net in networks) {
+            val cardView = layoutInflater.inflate(R.layout.item_wifi_network_card, container, false)
+            val card = cardView.findViewById<com.google.android.material.card.MaterialCardView>(R.id.cardWifiItem)
+            val tvSsid = cardView.findViewById<android.widget.TextView>(R.id.tvWifiCardSsid)
+            val tvBadge = cardView.findViewById<android.widget.TextView>(R.id.tvWifiCardBadge)
+            val tvMeta = cardView.findViewById<android.widget.TextView>(R.id.tvWifiCardMeta)
+
+            val bars = listOf<View>(
+                cardView.findViewById(R.id.signalBar1),
+                cardView.findViewById(R.id.signalBar2),
+                cardView.findViewById(R.id.signalBar3),
+                cardView.findViewById(R.id.signalBar4),
+                cardView.findViewById(R.id.signalBar5)
+            )
+
+            val isCurrent = current != null && current.ssid.equals(net.ssid, ignoreCase = true)
+            tvSsid.text = net.ssid
+            tvBadge.visibility = if (isCurrent) View.VISIBLE else View.GONE
+
+            val security = if (net.isOpenNetwork) "Open" else "Secured"
+            tvMeta.text = "${net.bandLabel} • $security • ${net.qualityLabel}"
+
+            if (isCurrent) {
+                card.strokeColor = ContextCompat.getColor(this, R.color.brand_green)
+                card.strokeWidth = dpToPx(2)
+            }
+
+            val filledCount = net.signalBars
+            val activeColor = ContextCompat.getColor(
+                this,
+                when {
+                    filledCount >= 4 -> R.color.brand_green
+                    filledCount == 3 -> R.color.brand_cyan_dark
+                    filledCount == 2 -> R.color.brand_amber
+                    else -> R.color.brand_red
+                }
+            )
+            bars.forEachIndexed { idx, bar ->
+                if (idx < filledCount) {
+                    bar.setBackgroundResource(R.drawable.bg_signal_bar_filled)
+                    bar.backgroundTintList = ColorStateList.valueOf(activeColor)
+                } else {
+                    bar.setBackgroundResource(R.drawable.bg_signal_bar_empty)
+                    bar.backgroundTintList = null
+                }
+            }
+
+            card.setOnClickListener {
+                dialog.dismiss()
+                handleUserSelectedWifi(net, current)
+            }
+            container.addView(cardView)
+        }
+
+        dialog.show()
     }
 
     private fun handleUserSelectedWifi(

@@ -21,8 +21,8 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.2.8',
-    versionCode: 20,
+    version: '1.2.9',
+    versionCode: 21,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +30,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Fixed Wi-Fi speed drops by eliminating background scan storms and suggestion churn while actively connected, preserving 100% actual Wi-Fi throughput.'
+    'Redesigned Select Wi-Fi picker with card UI and graphical filled/empty mobile signal strength bars.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');

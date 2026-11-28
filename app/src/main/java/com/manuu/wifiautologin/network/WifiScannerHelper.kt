@@ -95,6 +95,16 @@ object WifiScannerHelper {
                 else -> "Low"
             }
 
+        /** Number of graphical mobile-style signal bars (1..5) without showing numeric dBm. */
+        val signalBars: Int
+            get() = when {
+                rssi >= -55 -> 5
+                rssi >= -63 -> 4
+                rssi >= -71 -> 3
+                rssi >= -79 -> 2
+                else -> 1
+            }
+
         /** Higher score = stronger signal + strong preference for 5 GHz / 6 GHz high-speed bands. */
         val score: Int
             get() = rssi + when {

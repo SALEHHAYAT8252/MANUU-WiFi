@@ -1,7 +1,7 @@
 {
-  "versionCode": 20,
-  "versionName": "1.2.8",
+  "versionCode": 21,
+  "versionName": "1.2.9",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
   "windowsUrl": "https://manuuwifi.vercel.app/MANUU-WiFi-Windows.zip",
-  "notes": "Fixed Wi-Fi speed drops by eliminating background scan storms and suggestion churn while actively connected, preserving 100% actual Wi-Fi throughput."
+  "notes": "Redesigned Select Wi-Fi picker with card UI and graphical filled/empty mobile signal strength bars."
 }
