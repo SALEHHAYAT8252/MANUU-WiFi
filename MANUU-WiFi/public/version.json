@@ -1,6 +1,6 @@
 {
-  "versionCode": 27,
-  "versionName": "1.3.5",
+  "versionCode": 28,
+  "versionName": "1.3.6",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
-  "notes": "Updated Help card styling with 2dp/2px crisp corners and left accent across Android and web."
+  "notes": "Set 2dp/2px corner radius on outer Help card container while keeping internal cards smoothly rounded."
 }

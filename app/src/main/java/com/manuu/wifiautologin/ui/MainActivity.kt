@@ -451,6 +451,17 @@ class MainActivity : AppCompatActivity() {
             stepsContainer.addView(cardView)
         }
 
+        val outerBg = android.graphics.drawable.InsetDrawable(
+            android.graphics.drawable.GradientDrawable().apply {
+                setColor(ContextCompat.getColor(this@MainActivity, R.color.surface_bg))
+                cornerRadius = dpToPx(2).toFloat()
+            },
+            dpToPx(6),
+            dpToPx(12),
+            dpToPx(6),
+            dpToPx(12)
+        )
+
         val dialog = MaterialAlertDialogBuilder(this)
             .setView(helpView)
             .setNeutralButton(R.string.btn_visit_website) { _, _ -> openWebsite() }
@@ -464,10 +475,13 @@ class MainActivity : AppCompatActivity() {
             }
 
         dialog.show()
-        dialog.window?.setLayout(
-            (resources.displayMetrics.widthPixels * 0.96).toInt(),
-            android.view.WindowManager.LayoutParams.WRAP_CONTENT
-        )
+        dialog.window?.apply {
+            setBackgroundDrawable(outerBg)
+            setLayout(
+                android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                android.view.WindowManager.LayoutParams.WRAP_CONTENT
+            )
+        }
     }
 
     private fun showWifiPickerDialog() {

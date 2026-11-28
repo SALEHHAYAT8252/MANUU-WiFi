@@ -67,8 +67,8 @@ const HOW_TO_USE_CARDS = [
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.3.5',
-    versionCode: 27,
+    version: '1.3.6',
+    versionCode: 28,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -76,7 +76,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Updated Help card styling with 2dp/2px crisp corners and left accent across Android and web.'
+    'Set 2dp/2px corner radius on outer Help card container while keeping internal cards smoothly rounded.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
