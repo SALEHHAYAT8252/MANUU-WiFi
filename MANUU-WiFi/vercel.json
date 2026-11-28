@@ -17,15 +17,15 @@
       ]
     },
     {
-      "source": "/MANUU-WiFi.exe",
+      "source": "/MANUU-WiFi-Windows.zip",
       "headers": [
         {
           "key": "Content-Type",
-          "value": "application/octet-stream"
+          "value": "application/zip"
         },
         {
           "key": "Content-Disposition",
-          "value": "attachment; filename=\"MANUU-WiFi.exe\""
+          "value": "attachment; filename=\"MANUU-WiFi-Windows.zip\""
         }
       ]
     }

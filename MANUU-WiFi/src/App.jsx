@@ -143,7 +143,7 @@ export default function App() {
 
             <button
               className="download-btn download-btn-win"
-              onClick={() => handleDownload('MANUU-WiFi.exe')}
+              onClick={() => handleDownload('MANUU-WiFi-Windows.zip')}
               disabled={downloading}
             >
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -155,14 +155,14 @@ export default function App() {
                   strokeLinejoin="round"
                 />
               </svg>
-              <span>Download Windows (.exe)</span>
+              <span>Download Windows (.zip)</span>
             </button>
           </div>
 
           <div className="meta-row">
             <span>Android 7.0+ ({formatBytes(stats.sizeBytes)})</span>
             <span>•</span>
-            <span>Windows 10/11 (58 KB)</span>
+            <span>Windows 10/11 (ZIP)</span>
             <span>•</span>
             <span>100% Offline Apps</span>
           </div>
@@ -199,9 +199,8 @@ export default function App() {
         <section className="install-card">
           <h2>How to Install</h2>
           <ol>
-            <li>Tap <strong>Download MANUU-WiFi.apk</strong> above.</li>
-            <li>Open the downloaded file and allow <strong>Install unknown apps</strong> if asked.</li>
-            <li>If Play Protect asks, tap <strong>More details → Install anyway</strong>.</li>
+            <li><strong>Android:</strong> Download <code>MANUU-WiFi.apk</code>, open it, and if Play Protect asks, tap <strong>More details → Install anyway</strong>.</li>
+            <li><strong>Windows:</strong> Download <code>MANUU-WiFi-Windows.zip</code>, right-click → <strong>Extract All</strong>, run <code>MANUU-WiFi.exe</code> (if SmartScreen shows, click <strong>More info → Run anyway</strong>).</li>
             <li>Enter your MANUU Username &amp; Password once and tap <strong>Save Credential</strong>.</li>
           </ol>
         </section>
