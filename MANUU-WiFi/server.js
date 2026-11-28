@@ -102,6 +102,24 @@ app.get('/api/downloads', async (_req, res) => {
   }
 });
 
+app.post('/api/downloads', async (_req, res) => {
+  try {
+    const apkPath = resolveApkPath();
+    const sizeBytes = apkPath ? fs.statSync(apkPath).size : 0;
+    const count = await incrementDownloadCount();
+    res.json({
+      count,
+      version: APK_VERSION,
+      fileName: APK_FILENAME,
+      sizeBytes,
+      apkAvailable: Boolean(apkPath),
+      dbConnected
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update download stats' });
+  }
+});
+
 app.get('/api/download', async (_req, res) => {
   try {
     const apkPath = resolveApkPath();

@@ -7,19 +7,32 @@ let cachedClient = null;
 let cachedPromise = null;
 
 export async function getDownloadsCollection() {
-  const uri = (process.env.MONGODB_URI || '').trim();
-  if (!uri) return null;
+  const rawUri = (process.env.MONGODB_URI || '').trim();
+  const uri = rawUri.replace(/^["']|["']$/g, '').trim();
+  if (!uri) {
+    throw new Error('MONGODB_URI environment variable is missing.');
+  }
 
   if (cachedClient) {
     return cachedClient.db(MONGODB_DB).collection('downloads');
   }
 
   if (!cachedPromise) {
-    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
-    cachedPromise = client.connect().then((connected) => {
-      cachedClient = connected;
-      return connected;
+    const client = new MongoClient(uri, {
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 5000
     });
+    cachedPromise = client
+      .connect()
+      .then((connected) => {
+        cachedClient = connected;
+        return connected;
+      })
+      .catch((err) => {
+        cachedPromise = null;
+        cachedClient = null;
+        throw err;
+      });
   }
 
   const client = await cachedPromise;

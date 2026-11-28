@@ -12,20 +12,23 @@ export default function App() {
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
-    dbConnected: false
+    dbConnected: false,
+    dbError: ''
   });
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
 
   async function fetchStats() {
     try {
-      const res = await fetch('/api/downloads');
-      if (!res.ok) throw new Error('Unable to load stats');
+      const res = await fetch('/api/downloads', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(`API returned ${res.status}`);
+      }
       const data = await res.json();
       setStats(data);
       setError('');
-    } catch {
-      setError('Server not connected yet.');
+    } catch (err) {
+      setError(`Server not connected (${err?.message || 'network error'}).`);
     }
   }
 
@@ -33,26 +36,35 @@ export default function App() {
     fetchStats();
   }, []);
 
-  function handleDownload() {
+  async function handleDownload() {
     if (downloading || !stats.apkAvailable) return;
     setDownloading(true);
-    setStats((prev) => ({
-      ...prev,
-      count: typeof prev.count === 'number' ? prev.count + 1 : 1
-    }));
 
-    // Trigger file download via backend endpoint (atomically increments MongoDB count)
+    // Start direct CDN download immediately
     const link = document.createElement('a');
-    link.href = '/api/download';
+    link.href = `/${stats.fileName || 'MANUU-WiFi.apk'}`;
     link.download = stats.fileName || 'MANUU-WiFi.apk';
     document.body.appendChild(link);
     link.click();
     link.remove();
 
-    setTimeout(() => {
-      setDownloading(false);
-      fetchStats();
-    }, 1500);
+    // Persist download increment in MongoDB Atlas
+    try {
+      const res = await fetch('/api/downloads', {
+        method: 'POST',
+        cache: 'no-store',
+        keepalive: true
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setStats(data);
+        setError('');
+      }
+    } catch {
+      // Keep download working even if counter request fails
+    } finally {
+      setTimeout(() => setDownloading(false), 1000);
+    }
   }
 
   return (
@@ -137,9 +149,9 @@ export default function App() {
           </div>
 
           {error && <div className="notice">{error}</div>}
-          {!error && !stats.dbConnected && (
+          {!error && !stats.dbConnected && stats.dbError && (
             <div className="notice">
-              Add your <code>MONGODB_URI</code> in <code>.env</code> to persist download counts in MongoDB Atlas.
+              Database note: {stats.dbError}
             </div>
           )}
         </section>
