@@ -11,8 +11,8 @@ android {
         applicationId = "com.manuu.wifiautologin"
         minSdk = 24
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.2.0"
+        versionCode = 13
+        versionName = "1.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -25,6 +25,9 @@ android {
                 storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "manuuWifi2026"
                 keyAlias = "manuuwifi"
                 keyPassword = System.getenv("KEY_PASSWORD") ?: "manuuWifi2026"
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

@@ -21,8 +21,8 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.2.0',
-    versionCode: 12,
+    version: '1.2.1',
+    versionCode: 13,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +30,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Fixed endless loading on fresh install, eliminated DNS hangs, and added smart campus Wi-Fi selection.'
+    'Removed REQUEST_INSTALL_PACKAGES permission and enabled v1/v2/v3 APK signing to reduce Play Protect warnings.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -326,9 +326,10 @@ export default function App() {
         </section>
 
         <section className="install-card">
-          <h2>How to Install</h2>
+          <h2>How to Install (Without Warning Trouble)</h2>
           <ol>
-            <li><strong>Android:</strong> Download <code>MANUU-WiFi.apk</code>, open it, and if Play Protect asks, tap <strong>More details → Install anyway</strong>.</li>
+            <li><strong>Android Download:</strong> Tap <strong>Download Android (.apk)</strong>. If Chrome shows <em>&ldquo;File might be harmful&rdquo;</em> (standard for any APK outside Play Store), tap <strong>Download anyway</strong> and open the file.</li>
+            <li><strong>If Google Play Protect warns:</strong> Tap <strong>More details → Install anyway</strong>. (If &ldquo;Install anyway&rdquo; does not appear on your phone, open <strong>Play Store → Profile → Play Protect → Settings (gear) → temporarily turn off Scan apps with Play Protect</strong>, install MANUU WiFi, then turn it back on.)</li>
             <li><strong>Windows:</strong> Download <code>MANUU-WiFi-Windows.zip</code>, right-click → <strong>Extract All</strong>, run <code>MANUU-WiFi.exe</code> (if SmartScreen shows, click <strong>More info → Run anyway</strong>).</li>
             <li>Enter your MANUU Username &amp; Password once and tap <strong>Save Credential</strong>.</li>
           </ol>

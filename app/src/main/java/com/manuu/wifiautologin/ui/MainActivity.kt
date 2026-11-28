@@ -33,9 +33,7 @@ import com.manuu.wifiautologin.databinding.ActivityMainBinding
 import com.manuu.wifiautologin.network.WifiScannerHelper
 import com.manuu.wifiautologin.service.WifiAuthController
 import com.manuu.wifiautologin.update.AppUpdateManager
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -64,20 +62,9 @@ class MainActivity : AppCompatActivity() {
 
     private var pendingStartAfterPermission: Boolean = false
     private var availableUpdate: AppUpdateManager.UpdateInfo? = null
-    private var pendingInstallAfterSettings: AppUpdateManager.UpdateInfo? = null
     private var promptedUpdateCode: Long = -1L
     private var isCheckingUpdate: Boolean = false
     private var pendingWifiSelectionPrompt: Boolean = false
-
-    private val installPermLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { _ ->
-        val pending = pendingInstallAfterSettings
-        pendingInstallAfterSettings = null
-        if (pending != null && AppUpdateManager.canInstallPackages(this)) {
-            startInAppUpdate(pending)
-        }
-    }
 
     private val locationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -683,50 +670,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startInAppUpdate(info: AppUpdateManager.UpdateInfo) {
-        if (!AppUpdateManager.canInstallPackages(this)) {
-            pendingInstallAfterSettings = info
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Allow App Install")
-                .setMessage("Please allow \"Install unknown apps\" for MANUU WIFI LOGIN to install the update.")
-                .setPositiveButton("Open Settings") { _, _ ->
-                    installPermLauncher.launch(AppUpdateManager.createInstallPermissionIntent(this))
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-            return
-        }
-
-        val progressDialog = MaterialAlertDialogBuilder(this)
-            .setTitle("Downloading Update")
-            .setMessage("Downloading v${info.remoteVersionName}... 0%")
-            .setCancelable(false)
-            .create()
-        progressDialog.show()
-
-        lifecycleScope.launch {
-            val result = AppUpdateManager.downloadAndInstallApk(this@MainActivity, info.apkUrl) { pct ->
-                runOnUiThread {
-                    if (progressDialog.isShowing) {
-                        progressDialog.setMessage("Downloading v${info.remoteVersionName}... $pct%")
-                    }
-                }
-            }
-            withContext(Dispatchers.Main) {
-                if (progressDialog.isShowing) progressDialog.dismiss()
-                result.onSuccess { apkFile ->
-                    try {
-                        AppUpdateManager.launchApkInstaller(this@MainActivity, apkFile)
-                    } catch (_: Throwable) {
-                        openWebsite()
-                    }
-                }.onFailure { err ->
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Update download failed: ${err.message ?: "error"}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
+        Toast.makeText(
+            this,
+            "Opening v${info.remoteVersionName} download in browser...",
+            Toast.LENGTH_SHORT
+        ).show()
+        if (!AppUpdateManager.openUpdateDownloadInBrowser(this, info.apkUrl)) {
+            openWebsite()
         }
     }
 

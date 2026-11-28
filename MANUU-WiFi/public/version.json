@@ -1,7 +1,7 @@
 {
-  "versionCode": 12,
-  "versionName": "1.2.0",
+  "versionCode": 13,
+  "versionName": "1.2.1",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
   "windowsUrl": "https://manuuwifi.vercel.app/MANUU-WiFi-Windows.zip",
-  "notes": "Fixed endless loading on fresh install, eliminated DNS hangs, and added smart campus Wi-Fi selection."
+  "notes": "Removed REQUEST_INSTALL_PACKAGES permission and enabled v1/v2/v3 APK signing to reduce Play Protect warnings."
 }

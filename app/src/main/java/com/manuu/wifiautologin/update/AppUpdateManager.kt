@@ -4,23 +4,18 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Build
-import android.provider.Settings
-import androidx.core.content.FileProvider
+import android.net.Uri
 import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 /**
- * Checks https://manuuwifi.vercel.app/version.json when internet is available,
- * downloads the newer APK into cache, and opens the Android PackageInstaller.
+ * Checks https://manuuwifi.vercel.app/version.json when internet is available
+ * and opens the official download URL in the system browser when an update exists.
  */
 object AppUpdateManager {
 
@@ -111,99 +106,16 @@ object AppUpdateManager {
         }
     }
 
-    fun canInstallPackages(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.packageManager.canRequestPackageInstalls()
-        } else {
+    fun openUpdateDownloadInBrowser(context: Context, apkUrl: String): Boolean {
+        val target = apkUrl.ifBlank { FALLBACK_APK_URL }
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
             true
+        } catch (_: Throwable) {
+            false
         }
-    }
-
-    fun createInstallPermissionIntent(context: Context): Intent {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                android.net.Uri.parse("package:${context.packageName}")
-            )
-        } else {
-            Intent(Settings.ACTION_SECURITY_SETTINGS)
-        }
-    }
-
-    suspend fun downloadAndInstallApk(
-        context: Context,
-        apkUrl: String,
-        onProgress: (Int) -> Unit
-    ): Result<File> = withContext(Dispatchers.IO) {
-        try {
-            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            val outFile = File(updatesDir, "MANUU-WiFi-update.apk")
-            if (outFile.exists()) outFile.delete()
-
-            val req = Request.Builder()
-                .url(apkUrl)
-                .header("Cache-Control", "no-cache")
-                .get()
-                .build()
-
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(IllegalStateException("HTTP ${resp.code}"))
-                }
-                val body = resp.body
-                    ?: return@withContext Result.failure(IllegalStateException("Empty download"))
-                val totalBytes = body.contentLength()
-                var downloaded = 0L
-                val buffer = ByteArray(16 * 1024)
-
-                body.byteStream().use { input ->
-                    FileOutputStream(outFile).use { output ->
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            if (totalBytes > 0L) {
-                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                onProgress(pct)
-                            }
-                        }
-                        output.flush()
-                    }
-                }
-            }
-
-            if (outFile.length() < 500_000L) {
-                return@withContext Result.failure(IllegalStateException("Downloaded APK is incomplete."))
-            }
-
-            // Also track download on the website stats best-effort
-            try {
-                val trackReq = Request.Builder()
-                    .url("https://manuuwifi.vercel.app/api/downloads")
-                    .post(ByteArray(0).toRequestBody(null))
-                    .build()
-                client.newCall(trackReq).execute().close()
-            } catch (_: Throwable) {
-            }
-
-            Result.success(outFile)
-        } catch (t: Throwable) {
-            Result.failure(t)
-        }
-    }
-
-    fun launchApkInstaller(context: Context, apkFile: File) {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            apkFile
-        )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(intent)
     }
 }
