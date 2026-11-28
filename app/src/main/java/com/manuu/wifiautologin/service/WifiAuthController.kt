@@ -398,9 +398,9 @@ object WifiAuthController {
             return
         }
         val quickCurrent = WifiScannerHelper.getCurrentWifiStatus(appContext)
-        // Throttle radio-heavy scans: 20s when weak/slow to enable auto-switching, 120s when healthy so full speed stays untouched.
-        val isGenWeak = quickCurrent != null && (quickCurrent.rssi in -120..-70 || quickCurrent.linkSpeedMbps in 1..30)
-        val minIntervalMs = if (isGenWeak) 20_000L else 120_000L
+        // Throttle radio-heavy scans: 15s when weak/slow to enable auto-switching, 120s when healthy so full speed stays untouched.
+        val isGenWeak = quickCurrent != null && (quickCurrent.rssi in -120..-68 || quickCurrent.linkSpeedMbps in 1..30)
+        val minIntervalMs = if (isGenWeak) 15_000L else 120_000L
         val now = System.currentTimeMillis()
         if (!force && now - lastSignalScanAtMs < minIntervalMs) {
             if (quickCurrent != null) refreshSignalLabelOnly(appContext)
@@ -430,15 +430,19 @@ object WifiAuthController {
 
                 val isOpenCurrent = current != null && WifiScannerHelper.hasLocationPermission(appContext) &&
                     WifiScannerHelper.isCurrentNetworkOpen(appContext, current.ssid)
-                val onCampusWifi = current != null && (prefs.isKnownOrManuuSsid(current.ssid) || isOpenCurrent)
+                val onCampusWifi = current != null && (
+                    prefs.isKnownOrManuuSsid(current.ssid) ||
+                        isOpenCurrent ||
+                        !prefs.keepAliveUrl.isNullOrBlank()
+                    )
 
                 if (onCampusWifi && WifiScannerHelper.hasLocationPermission(appContext)) {
-                    val genuinelyWeakNow = current!!.rssi in -120..-70 || current.linkSpeedMbps in 1..30
+                    val genuinelyWeakNow = current!!.rssi in -120..-68 || current.linkSpeedMbps in 1..30
                     if (genuinelyWeakNow) {
                         stronger = WifiScannerHelper.findStrongerAlternative(
                             context = appContext,
                             current = current,
-                            allowOpenCurrent = isOpenCurrent
+                            allowOpenCurrent = isOpenCurrent || !prefs.keepAliveUrl.isNullOrBlank()
                         ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
                         if (stronger != null) {
                             WifiScannerHelper.requestSwitchToNetwork(
@@ -514,8 +518,9 @@ object WifiAuthController {
                             forceSuggestionRefresh = true
                         ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
 
-                        // Wait up to ~3.5s for hardware scan + OS / Android 7-9 auto-connect to join automatically.
-                        for (attempt in 0 until 14) {
+                        // Wait briefly (~1.0s on Android 10+, ~2.5s on older Android) for OS / auto-join without stalling UI spinner.
+                        val maxWaitSteps = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) 4 else 10
+                        for (attempt in 0 until maxWaitSteps) {
                             kotlinx.coroutines.delay(250L)
                             if (expectedGeneration != null && expectedGeneration != authGeneration) return
                             if (!WifiScannerHelper.isWifiEnabled(appContext)) {
@@ -524,7 +529,7 @@ object WifiAuthController {
                             }
                             wifiNetwork = WifiNetworkProvider.findActiveWifiNetwork(appContext)
                             if (wifiNetwork != null) break
-                            if (attempt == 4 || attempt == 9) {
+                            if (attempt == 3 || attempt == 7) {
                                 suggested = WifiScannerHelper.suggestOrConnectCampusWifiWhenDisconnected(
                                     context = appContext,
                                     triggerNewScan = false,
@@ -537,13 +542,13 @@ object WifiAuthController {
 
                     if (wifiNetwork == null) {
                         val msg = if (suggested != null) {
-                            "Connect to ${suggested.ssid} (${suggested.bandLabel}) in Wi-Fi settings."
+                            "Tap Select Wi-Fi to save/connect ${suggested.ssid} (${suggested.bandLabel})."
                         } else {
-                            "Not connected to Wi-Fi. Select MANUU Wi-Fi."
+                            "Not connected to Wi-Fi — select a Wi-Fi point."
                         }
                         publish(
                             appContext,
-                            SecurePrefs.STATE_ERROR,
+                            SecurePrefs.STATE_IDLE,
                             msg,
                             true,
                             0L,

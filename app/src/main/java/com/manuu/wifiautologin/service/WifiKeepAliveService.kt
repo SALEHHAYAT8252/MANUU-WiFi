@@ -196,80 +196,23 @@ class WifiKeepAliveService : Service() {
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
 
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                disconnectedRecoveryJob?.cancel()
-                if (!prefs.serviceEnabled) return
-                val recoveredFromDisconnect = wasLostRecently || !hadWifiOnCreate
-                wasLostRecently = false
-                hadWifiOnCreate = true
-                // Skip only the initial duplicate callback if service already started while connected.
-                if (!recoveredFromDisconnect && System.currentTimeMillis() - createdAtMs < 1500L) return
-                WifiAuthController.credentialsRejected = false
-                WifiAuthController.triggerAsyncCheck(
-                    this@WifiKeepAliveService,
-                    delayMs = if (recoveredFromDisconnect) 100L else 150L,
-                    silentIfActive = !recoveredFromDisconnect
-                )
-                WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService, force = recoveredFromDisconnect)
+        val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+                override fun onAvailable(network: Network) = handleNetworkAvailable(network)
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+                    handleCapabilitiesChanged(network, networkCapabilities)
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) =
+                    handleLinkPropertiesChanged(linkProperties)
+                override fun onLost(network: Network) = handleNetworkLost()
             }
-
-            override fun onCapabilitiesChanged(
-                network: Network,
-                networkCapabilities: NetworkCapabilities
-            ) {
-                if (!prefs.serviceEnabled) return
-                val hasCaptive = networkCapabilities.hasCapability(
-                    NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL
-                )
-                val validated = networkCapabilities.hasCapability(
-                    NetworkCapabilities.NET_CAPABILITY_VALIDATED
-                )
-                if (hasCaptive && !WifiAuthController.credentialsRejected) {
-                    WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 200L, silentIfActive = false)
-                } else if (!validated && WifiAuthController.uiState.value.state == SecurePrefs.STATE_ACTIVE) {
-                    val now = System.currentTimeMillis()
-                    if (wasValidated && now - lastUnvalidatedReloginMs >= 15_000L && !WifiAuthController.credentialsRejected) {
-                        lastUnvalidatedReloginMs = now
-                        // Internet validation dropped on active Wi-Fi — re-verify & re-authenticate portal immediately.
-                        WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 150L, silentIfActive = false)
-                    } else if (now - lastConnectivityReportMs >= 20_000L) {
-                        lastConnectivityReportMs = now
-                        WifiNetworkProvider.reportWifiConnected(this@WifiKeepAliveService, network)
-                    }
-                }
-                wasValidated = validated
-                val now = System.currentTimeMillis()
-                if (now - lastBssidCheckMs >= 2000L) {
-                    lastBssidCheckMs = now
-                    checkForBssidRoam()
-                }
-            }
-
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (!prefs.serviceEnabled) return
-                val sig = linkProperties.linkAddresses.joinToString(",") + "|" +
-                    linkProperties.routes.joinToString(",") { it.gateway?.hostAddress.orEmpty() }
-                if (sig != lastLinkSignature) {
-                    val isInitial = lastLinkSignature == null
-                    lastLinkSignature = sig
-                    if (!isInitial && !WifiAuthController.credentialsRejected) {
-                        WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 700L)
-                    }
-                }
-            }
-
-            override fun onLost(network: Network) {
-                lastLinkSignature = null
-                lastBssid = null
-                lastSsid = null
-                wasLostRecently = true
-                if (!WifiScannerHelper.isWifiEnabled(this@WifiKeepAliveService)) {
-                    disconnectedRecoveryJob?.cancel()
-                    WifiAuthController.onWifiPowerChanged(this@WifiKeepAliveService, false)
-                } else if (prefs.serviceEnabled) {
-                    startDisconnectedRecoveryLoop()
-                }
+        } else {
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = handleNetworkAvailable(network)
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+                    handleCapabilitiesChanged(network, networkCapabilities)
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) =
+                    handleLinkPropertiesChanged(linkProperties)
+                override fun onLost(network: Network) = handleNetworkLost()
             }
         }
 
@@ -277,6 +220,81 @@ class WifiKeepAliveService : Service() {
         try {
             cm.registerNetworkCallback(request, callback)
         } catch (_: Throwable) {
+        }
+    }
+
+    private fun handleNetworkAvailable(network: Network) {
+        disconnectedRecoveryJob?.cancel()
+        if (!prefs.serviceEnabled) return
+        val recoveredFromDisconnect = wasLostRecently || !hadWifiOnCreate
+        wasLostRecently = false
+        hadWifiOnCreate = true
+        // Skip only the initial duplicate callback if service already started while connected.
+        if (!recoveredFromDisconnect && System.currentTimeMillis() - createdAtMs < 1500L) return
+        WifiAuthController.credentialsRejected = false
+        WifiAuthController.triggerAsyncCheck(
+            this@WifiKeepAliveService,
+            delayMs = if (recoveredFromDisconnect) 100L else 150L,
+            silentIfActive = !recoveredFromDisconnect
+        )
+        WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService, force = recoveredFromDisconnect)
+    }
+
+    private fun handleCapabilitiesChanged(
+        network: Network,
+        networkCapabilities: NetworkCapabilities
+    ) {
+        if (!prefs.serviceEnabled) return
+        val hasCaptive = networkCapabilities.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL
+        )
+        val validated = networkCapabilities.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_VALIDATED
+        )
+        if (hasCaptive && !WifiAuthController.credentialsRejected) {
+            WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 200L, silentIfActive = false)
+        } else if (!validated && WifiAuthController.uiState.value.state == SecurePrefs.STATE_ACTIVE) {
+            val now = System.currentTimeMillis()
+            if (wasValidated && now - lastUnvalidatedReloginMs >= 15_000L && !WifiAuthController.credentialsRejected) {
+                lastUnvalidatedReloginMs = now
+                // Internet validation dropped on active Wi-Fi — re-verify & re-authenticate portal immediately.
+                WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 150L, silentIfActive = false)
+            } else if (now - lastConnectivityReportMs >= 20_000L) {
+                lastConnectivityReportMs = now
+                WifiNetworkProvider.reportWifiConnected(this@WifiKeepAliveService, network)
+            }
+        }
+        wasValidated = validated
+        val now = System.currentTimeMillis()
+        if (now - lastBssidCheckMs >= 2000L) {
+            lastBssidCheckMs = now
+            checkForBssidRoam()
+        }
+    }
+
+    private fun handleLinkPropertiesChanged(linkProperties: LinkProperties) {
+        if (!prefs.serviceEnabled) return
+        val sig = linkProperties.linkAddresses.joinToString(",") + "|" +
+            linkProperties.routes.joinToString(",") { it.gateway?.hostAddress.orEmpty() }
+        if (sig != lastLinkSignature) {
+            val isInitial = lastLinkSignature == null
+            lastLinkSignature = sig
+            if (!isInitial && !WifiAuthController.credentialsRejected) {
+                WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 700L)
+            }
+        }
+    }
+
+    private fun handleNetworkLost() {
+        lastLinkSignature = null
+        lastBssid = null
+        lastSsid = null
+        wasLostRecently = true
+        if (!WifiScannerHelper.isWifiEnabled(this@WifiKeepAliveService)) {
+            disconnectedRecoveryJob?.cancel()
+            WifiAuthController.onWifiPowerChanged(this@WifiKeepAliveService, false)
+        } else if (prefs.serviceEnabled) {
+            startDisconnectedRecoveryLoop()
         }
     }
 
@@ -352,7 +370,7 @@ class WifiKeepAliveService : Service() {
                     WifiManager.RSSI_CHANGED_ACTION -> {
                         if (!prefs.serviceEnabled) return
                         val rssi = WifiScannerHelper.getCurrentWifiStatus(this@WifiKeepAliveService)?.rssi ?: 0
-                        if (rssi in -120..-70) {
+                        if (rssi in -120..-68) {
                             WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
                         } else {
                             WifiAuthController.refreshSignalLabelOnly(this@WifiKeepAliveService)

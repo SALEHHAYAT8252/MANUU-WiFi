@@ -57,7 +57,7 @@ object WifiScannerHelper {
             }
 
         val isLowSignal: Boolean
-            get() = rssi in -120..-70
+            get() = rssi in -120..-68
 
         val signalBars: Int
             get() = signalBarsForRssi(rssi)
@@ -187,9 +187,23 @@ object WifiScannerHelper {
             return null
         }
 
-        val rawSsid = info?.ssid?.removePrefix("\"")?.removeSuffix("\"").orEmpty()
-        val ssid = if (rawSsid.isBlank() || rawSsid == "<unknown ssid>") "Connected Wi-Fi" else rawSsid
         val bssid = info?.bssid.orEmpty()
+        var rawSsid = info?.ssid?.removePrefix("\"")?.removeSuffix("\"").orEmpty()
+        if ((rawSsid.isBlank() || rawSsid == "<unknown ssid>") && bssid.isNotBlank()) {
+            val fromCache = cachedScanList.firstOrNull { it.bssid.equals(bssid, ignoreCase = true) }?.ssid
+            if (!fromCache.isNullOrBlank()) {
+                rawSsid = fromCache
+            } else if (hasLocationPermission(appContext)) {
+                rawSsid = try {
+                    wm.scanResults.orEmpty()
+                        .firstOrNull { it.BSSID.equals(bssid, ignoreCase = true) }
+                        ?.SSID?.trim().orEmpty()
+                } catch (_: Throwable) {
+                    ""
+                }
+            }
+        }
+        val ssid = if (rawSsid.isBlank() || rawSsid == "<unknown ssid>") "Connected Wi-Fi" else rawSsid
         return CurrentWifiStatus(
             ssid = ssid,
             bssid = bssid,
@@ -290,7 +304,7 @@ object WifiScannerHelper {
     ): ScannedWifiNetwork? {
         if (!isCampusSsid(current.ssid) && !allowOpenCurrent) return null
         // Scan only when current connection signal or link speed is low, preserving fast Wi-Fi bandwidth.
-        val isGenWeak = current.rssi in -120..-70 || current.linkSpeedMbps in 1..30
+        val isGenWeak = current.rssi in -120..-68 || current.linkSpeedMbps in 1..30
         if (!isGenWeak) return null
 
         val scanned = scanAvailableNetworks(context, triggerNewScan = true)
@@ -336,6 +350,7 @@ object WifiScannerHelper {
         scanned: List<ScannedWifiNetwork>,
         fallbackKnownSsids: Set<String> = emptySet(),
         forceRefresh: Boolean = false,
+        lowPrioritySsids: Set<String> = emptySet(),
         isCampusSsid: (String) -> Boolean
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
@@ -344,17 +359,24 @@ object WifiScannerHelper {
 
         val prioritizedSsids = linkedSetOf<String>()
         scanned
-            .filter { isCampusSsid(it.ssid) && it.isOpenNetwork }
+            .filter { isCampusSsid(it.ssid) && it.isOpenNetwork && it.ssid !in lowPrioritySsids }
             .sortedByDescending { it.score }
             .forEach { prioritizedSsids.add(it.ssid) }
 
         scanned
-            .filter { !isCampusSsid(it.ssid) && it.isOpenNetwork }
+            .filter { !isCampusSsid(it.ssid) && it.isOpenNetwork && it.ssid !in lowPrioritySsids }
             .sortedByDescending { it.score }
             .forEach { prioritizedSsids.add(it.ssid) }
 
         for (known in fallbackKnownSsids) {
             val clean = known.trim()
+            if (clean.isNotBlank() && isCampusSsid(clean) && clean !in lowPrioritySsids) {
+                prioritizedSsids.add(clean)
+            }
+        }
+
+        for (deprioritized in lowPrioritySsids) {
+            val clean = deprioritized.trim()
             if (clean.isNotBlank() && isCampusSsid(clean)) {
                 prioritizedSsids.add(clean)
             }
@@ -363,15 +385,16 @@ object WifiScannerHelper {
         val capped = prioritizedSsids.take(10)
         if (capped.isEmpty()) return
 
-        // Use stable sorted order for cache key so ±2 dBm RSSI noise never triggers removeNetworkSuggestions().
-        val key = capped.sorted().joinToString("|")
+        // Preserve exact ranking order in cache key so priority swaps (#1 changes) always update OS suggestions.
+        val key = capped.joinToString("|") + "|low=" + lowPrioritySsids.joinToString(",")
         if (!forceRefresh && key == lastSuggestedKey) return
 
         try {
             val suggestions = capped.mapIndexed { idx, ssid ->
+                val prio = if (ssid in lowPrioritySsids) 5 else (100 - idx * 8).coerceAtLeast(15)
                 val builder = WifiNetworkSuggestion.Builder()
                     .setSsid(ssid)
-                    .setPriority((100 - idx * 8).coerceAtLeast(10))
+                    .setPriority(prio)
                     .setIsAppInteractionRequired(false)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     builder.setIsInitialAutojoinEnabled(true)
@@ -452,18 +475,37 @@ object WifiScannerHelper {
                 return false
             }
             return try {
-                val builder = WifiNetworkSuggestion.Builder()
-                    .setSsid(target.ssid)
-                    .setPriority(100)
-                    .setIsAppInteractionRequired(false)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    builder.setIsInitialAutojoinEnabled(true)
+                val orderedSsids = linkedSetOf(target.ssid)
+                cachedScanList.filter { it.isOpenNetwork && it.ssid != currentSsid }
+                    .forEach { orderedSsids.add(it.ssid) }
+
+                val suggestions = orderedSsids.take(6).mapIndexed { idx, ssid ->
+                    val builder = WifiNetworkSuggestion.Builder()
+                        .setSsid(ssid)
+                        .setPriority((100 - idx * 10).coerceAtLeast(20))
+                        .setIsAppInteractionRequired(false)
+                    if (Build.VERSION_CODES.R <= Build.VERSION.SDK_INT) {
+                        builder.setIsInitialAutojoinEnabled(true)
+                    }
+                    builder.build()
+                }.toMutableList()
+
+                if (!currentSsid.isNullOrBlank() && currentSsid != "Connected Wi-Fi") {
+                    val lowBuilder = WifiNetworkSuggestion.Builder()
+                        .setSsid(currentSsid)
+                        .setPriority(5)
+                        .setIsAppInteractionRequired(false)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        lowBuilder.setIsInitialAutojoinEnabled(true)
+                    }
+                    suggestions.add(lowBuilder.build())
                 }
+
                 wm.removeNetworkSuggestions(emptyList())
-                val status = wm.addNetworkSuggestions(listOf(builder.build()))
+                val status = wm.addNetworkSuggestions(suggestions)
                 if (status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS) {
                     suggestionsDisallowedByOs = false
-                    lastSuggestedKey = "switch:${target.ssid}"
+                    lastSuggestedKey = "switch:${target.ssid}<${currentSsid.orEmpty()}"
                     true
                 } else {
                     false
@@ -508,6 +550,34 @@ object WifiScannerHelper {
                 false
             }
         }
+    }
+
+    /**
+     * On Android 11+ launches the 1-tap system "Save Wi-Fi networks" sheet so open campus SSIDs
+     * become native saved networks that Android auto-connects & switches automatically across rooms.
+     * Falls back cleanly to the system Wi-Fi panel when not supported.
+     */
+    fun openWifiSaveOrPanel(context: Context, openNetworks: List<ScannedWifiNetwork>) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && openNetworks.isNotEmpty()) {
+            try {
+                val list = ArrayList(
+                    openNetworks.filter { it.isOpenNetwork }
+                        .distinctBy { it.ssid }
+                        .take(5)
+                        .map { WifiNetworkSuggestion.Builder().setSsid(it.ssid).build() }
+                )
+                if (list.isNotEmpty()) {
+                    val addIntent = Intent(Settings.ACTION_WIFI_ADD_NETWORKS).apply {
+                        putParcelableArrayListExtra(Settings.EXTRA_WIFI_NETWORK_LIST, list)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(addIntent)
+                    return
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        openSystemWifiPicker(context)
     }
 
     fun openSystemWifiPicker(context: Context) {

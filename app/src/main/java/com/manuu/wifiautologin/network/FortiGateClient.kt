@@ -47,11 +47,24 @@ class FortiGateClient(
     }
 
     private val client: OkHttpClient by lazy {
+        buildHttpClient(connectMs = 2200L, readMs = 2500L, callMs = 4000L, dnsCapMs = 1500L)
+    }
+
+    private val probeClient: OkHttpClient by lazy {
+        buildHttpClient(connectMs = 850L, readMs = 1000L, callMs = 1500L, dnsCapMs = 850L)
+    }
+
+    private fun buildHttpClient(
+        connectMs: Long,
+        readMs: Long,
+        callMs: Long,
+        dnsCapMs: Long
+    ): OkHttpClient {
         val builder = OkHttpClient.Builder()
-            .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(3000, TimeUnit.MILLISECONDS)
-            .writeTimeout(2500, TimeUnit.MILLISECONDS)
-            .callTimeout(5000, TimeUnit.MILLISECONDS)
+            .connectTimeout(connectMs, TimeUnit.MILLISECONDS)
+            .readTimeout(readMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(connectMs, TimeUnit.MILLISECONDS)
+            .callTimeout(callMs, TimeUnit.MILLISECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
 
@@ -62,16 +75,14 @@ class FortiGateClient(
             }
             builder.dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
-                    // IP literals never need DNS.
                     if (Regex("""^\d{1,3}(\.\d{1,3}){3}$""").matches(hostname)) {
                         return listOf(InetAddress.getByName(hostname))
                     }
-                    // Bound Wi-Fi DNS lookup to 2.0s so slow campus resolvers succeed while dead DNS still fails cleanly.
                     val future = DNS_EXECUTOR.submit(Callable {
                         wifiNetwork.getAllByName(hostname).toList()
                     })
                     return try {
-                        future.get(2000, TimeUnit.MILLISECONDS)
+                        future.get(dnsCapMs, TimeUnit.MILLISECONDS)
                     } catch (t: Throwable) {
                         future.cancel(true)
                         throw UnknownHostException("Wi-Fi DNS timeout for $hostname")
@@ -79,12 +90,16 @@ class FortiGateClient(
                 }
             })
         }
-        builder.build()
+        return builder.build()
     }
 
     fun cancelPendingRequests() {
         try {
             client.dispatcher.cancelAll()
+        } catch (_: Throwable) {
+        }
+        try {
+            probeClient.dispatcher.cancelAll()
         } catch (_: Throwable) {
         }
     }
@@ -96,7 +111,7 @@ class FortiGateClient(
         val validUrl = target.toHttpUrlOrNull() ?: return false
         return try {
             val request = Request.Builder().url(validUrl).get().build()
-            client.newCall(request).execute().use { response ->
+            probeClient.newCall(request).execute().use { response ->
                 response.isSuccessful || response.isRedirect
             }
         } catch (_: Throwable) {
@@ -209,7 +224,7 @@ class FortiGateClient(
         val validUrl = keepAliveUrl.toHttpUrlOrNull() ?: return KeepAliveCheck.ExpiredOrInvalid
         return try {
             val request = Request.Builder().url(validUrl).get().build()
-            client.newCall(request).execute().use { response ->
+            probeClient.newCall(request).execute().use { response ->
                 val code = response.code
                 val location = response.header("Location")
                 val body = response.body?.string().orEmpty()
@@ -264,7 +279,7 @@ class FortiGateClient(
                 .build()
 
             val nextUrl: String? = try {
-                client.newCall(request).execute().use { response ->
+                probeClient.newCall(request).execute().use { response ->
                     val code = response.code
                     val location = response.header("Location")
                     val body = if (code in 200..399) response.body?.string().orEmpty() else ""
@@ -346,7 +361,7 @@ class FortiGateClient(
                     .header("Cache-Control", "no-cache")
                     .get()
                     .build()
-                client.newCall(request).execute().use { resp ->
+                probeClient.newCall(request).execute().use { resp ->
                     if (resp.code == 204) return true
                     if (resp.code in 200..299) {
                         val txt = resp.body?.string()?.trim().orEmpty()
@@ -368,7 +383,7 @@ class FortiGateClient(
 
     private fun waitForRealInternet(): Boolean {
         if (isInternetReachableFast()) return true
-        val delays = longArrayOf(350L, 650L, 1000L)
+        val delays = longArrayOf(250L, 500L)
         for (waitMs in delays) {
             try {
                 Thread.sleep(waitMs)
@@ -507,17 +522,16 @@ class FortiGateClient(
     }
 
     companion object {
-        private const val MAX_REDIRECT_HOPS = 4
+        private const val MAX_REDIRECT_HOPS = 2
         private const val THREE_HOURS_SECONDS = 3L * 60L * 60L
         private val DNS_EXECUTOR = Executors.newCachedThreadPool()
 
         // Pure IP probe (1.1.1.1) first skips blocked pre-auth DNS completely,
-        // then standard captive probes with 1.5s DNS cap.
+        // then fast Google/Firefox captive probes with 850ms DNS cap.
         private val PROBE_URLS = listOf(
             "http://1.1.1.1/",
             "http://connectivitycheck.gstatic.com/generate_204",
-            "http://detectportal.firefox.com/success.txt",
-            "http://neverssl.com/"
+            "http://detectportal.firefox.com/success.txt"
         )
 
         private fun isCampusOrPrivateHost(host: String): Boolean {

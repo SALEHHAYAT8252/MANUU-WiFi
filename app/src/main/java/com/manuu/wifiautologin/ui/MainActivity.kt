@@ -660,24 +660,28 @@ class MainActivity : AppCompatActivity() {
                         "Signal is low — switching to high-power ${stronger.ssid} (${stronger.bandLabel})",
                         Toast.LENGTH_LONG
                     ).show()
-                    val switched = WifiScannerHelper.requestSwitchToNetwork(this, stronger)
+                    val switched = WifiScannerHelper.requestSwitchToNetwork(this, stronger, currentSsid = current.ssid)
                     if (!switched || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        WifiScannerHelper.openSystemWifiPicker(this)
+                        WifiScannerHelper.openWifiSaveOrPanel(this, listOf(stronger))
                     }
                     return
                 }
             }
         }
 
-        val suggested = WifiScannerHelper.requestSwitchToNetwork(this, chosen)
+        val suggested = WifiScannerHelper.requestSwitchToNetwork(this, chosen, currentSsid = current?.ssid)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val msg = if (suggested) {
-                "Preferred ${chosen.ssid} (${chosen.bandLabel}). Confirm in Wi-Fi panel if needed."
+                "Preferring ${chosen.ssid} (${chosen.bandLabel}). Save/confirm in Wi-Fi dialog to switch."
             } else {
                 "Select ${chosen.ssid} in the Wi-Fi panel to connect."
             }
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            WifiScannerHelper.openSystemWifiPicker(this)
+            if (chosen.isOpenNetwork && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WifiScannerHelper.openWifiSaveOrPanel(this, listOf(chosen))
+            } else {
+                WifiScannerHelper.openSystemWifiPicker(this)
+            }
         } else {
             if (suggested) {
                 Toast.makeText(this, "Switching to ${chosen.ssid}...", Toast.LENGTH_SHORT).show()
@@ -725,12 +729,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openWifiSelectorForDisconnectedState() {
-        Toast.makeText(
-            this,
-            "Opening Wi-Fi panel — choose campus Wi-Fi once to auto-connect",
-            Toast.LENGTH_SHORT
-        ).show()
-        WifiScannerHelper.openSystemWifiPicker(this)
+        val openScanned = WifiScannerHelper.scanAvailableNetworks(this, triggerNewScan = false)
+            .filter { it.isOpenNetwork }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && openScanned.isNotEmpty()) {
+            Toast.makeText(
+                this,
+                "Tap Save once so your phone auto-connects & switches campus Wi-Fi",
+                Toast.LENGTH_LONG
+            ).show()
+            WifiScannerHelper.openWifiSaveOrPanel(this, openScanned)
+        } else {
+            Toast.makeText(
+                this,
+                "Opening Wi-Fi panel — choose campus Wi-Fi once to auto-connect",
+                Toast.LENGTH_SHORT
+            ).show()
+            WifiScannerHelper.openSystemWifiPicker(this)
+        }
     }
 
     private fun observeAuthState() {
@@ -787,6 +802,7 @@ class MainActivity : AppCompatActivity() {
 
         val cleanStatus = ui.statusText.ifBlank { "Stopped" }
         val showDetailInTopCard = ui.state == SecurePrefs.STATE_ERROR ||
+            ui.needsWifiSelection ||
             (ui.state == SecurePrefs.STATE_WORKING && cleanStatus != "Connecting...")
         if (showDetailInTopCard) {
             binding.tvStatusDetail.text = cleanStatus

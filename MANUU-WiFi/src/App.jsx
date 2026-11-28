@@ -67,8 +67,8 @@ const HOW_TO_USE_CARDS = [
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.3.9',
-    versionCode: 31,
+    version: '1.4.0',
+    versionCode: 32,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -76,7 +76,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Updated Select Wi-Fi dialog with 5dp outer card corner radius and extra right clearance before the scrollbar.'
+    'Fixed slow portal probing spinner, BSSID-to-SSID recovery for auto-switching, suggestion ranking priority bug, and added 1-tap Save Campus Wi-Fi flow on Android 11+.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
