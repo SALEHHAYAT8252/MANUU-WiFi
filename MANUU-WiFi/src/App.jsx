@@ -21,13 +21,17 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.1.8',
+    version: '1.1.9',
+    versionCode: 11,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
     dbConnected: false,
     dbError: ''
   });
+  const [releaseNotes, setReleaseNotes] = useState(
+    'Added automatic online update check, faster login, and Stop/Save Credential fix.'
+  );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
 
@@ -69,8 +73,28 @@ export default function App() {
     }
   }
 
+  async function fetchVersionInfo() {
+    try {
+      const res = await fetch('/version.json', { cache: 'no-store' });
+      if (res.ok) {
+        const info = await res.json();
+        if (info?.versionName) {
+          setStats((prev) => ({
+            ...prev,
+            version: info.versionName,
+            versionCode: info.versionCode || prev.versionCode
+          }));
+        }
+        if (info?.notes) setReleaseNotes(info.notes);
+      }
+    } catch {
+      // keep fallback version
+    }
+  }
+
   useEffect(() => {
     fetchStats();
+    fetchVersionInfo();
     fetchFeedbacks();
   }, []);
 
@@ -238,7 +262,7 @@ export default function App() {
                 />
               </svg>
               <span>
-                {downloading ? 'Starting Download...' : 'Download Android (.apk)'}
+                {downloading ? 'Starting Download...' : `Download Android v${stats.version} (.apk)`}
               </span>
             </button>
 
@@ -256,17 +280,23 @@ export default function App() {
                   strokeLinejoin="round"
                 />
               </svg>
-              <span>Download Windows (.zip)</span>
+              <span>Download Windows v{stats.version} (.zip)</span>
             </button>
           </div>
 
           <div className="meta-row">
+            <span>Latest Release: v{stats.version}</span>
+            <span>•</span>
             <span>Android 7.0+ ({formatBytes(stats.sizeBytes)})</span>
             <span>•</span>
             <span>Windows 10/11 (ZIP)</span>
-            <span>•</span>
-            <span>100% Offline Apps</span>
           </div>
+
+          {releaseNotes && (
+            <div className="release-note">
+              <strong>Update Notes (v{stats.version}):</strong> {releaseNotes}
+            </div>
+          )}
 
           {error && <div className="notice">{error}</div>}
           {!error && !stats.dbConnected && stats.dbError && (
