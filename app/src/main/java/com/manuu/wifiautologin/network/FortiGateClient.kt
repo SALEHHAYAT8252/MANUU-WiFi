@@ -316,6 +316,15 @@ class FortiGateClient(
         }
     }
 
+    private fun waitForRealInternet(): Boolean {
+        if (isInternetReachableFast()) return true
+        try {
+            Thread.sleep(350L)
+        } catch (_: InterruptedException) {
+        }
+        return isInternetReachableFast()
+    }
+
     fun performLoginAtUrl(loginUrl: String, username: String, password: String): AuthOutcome {
         val validLoginUrl = loginUrl.toHttpUrlOrNull()
             ?: return AuthOutcome.Error("Invalid portal URL.")
@@ -371,13 +380,16 @@ class FortiGateClient(
                 if (location != null) {
                     val resolvedLocation = resolveUrl(parsedForm.actionUrl, location)
                     if (resolvedLocation.contains("keepalive", ignoreCase = true)) {
-                        return AuthOutcome.Authenticated(
-                            keepAliveUrl = resolvedLocation,
-                            logoutUrl = resolvedLocation.replace("/keepalive?", "/logout?"),
-                            magicToken = extractMagicFromUrl(resolvedLocation),
-                            remainingSeconds = THREE_HOURS_SECONDS,
-                            detail = "Connected"
-                        )
+                        if (waitForRealInternet()) {
+                            return AuthOutcome.Authenticated(
+                                keepAliveUrl = resolvedLocation,
+                                logoutUrl = resolvedLocation.replace("/keepalive?", "/logout?"),
+                                magicToken = extractMagicFromUrl(resolvedLocation),
+                                remainingSeconds = THREE_HOURS_SECONDS,
+                                detail = "Connected"
+                            )
+                        }
+                        return AuthOutcome.Error("Portal logged in, but Wi-Fi has no internet yet. Retrying...")
                     }
                     if (resolvedLocation.contains("fgtauth", ignoreCase = true)) {
                         return AuthOutcome.InvalidCredentials("Invalid username or password.")
@@ -393,18 +405,21 @@ class FortiGateClient(
                         ?.takeIf { it.contains("keepalive", ignoreCase = true) }
 
                 if (keepAliveUrl != null) {
-                    val remaining = parseRemainingSeconds(responseBody) ?: THREE_HOURS_SECONDS
-                    val logoutUrl = extractLogoutUrl(responseBody, keepAliveUrl)
-                    return AuthOutcome.Authenticated(
-                        keepAliveUrl = keepAliveUrl,
-                        logoutUrl = logoutUrl,
-                        magicToken = extractMagicFromUrl(keepAliveUrl),
-                        remainingSeconds = remaining,
-                        detail = "Connected"
-                    )
+                    if (waitForRealInternet()) {
+                        val remaining = parseRemainingSeconds(responseBody) ?: THREE_HOURS_SECONDS
+                        val logoutUrl = extractLogoutUrl(responseBody, keepAliveUrl)
+                        return AuthOutcome.Authenticated(
+                            keepAliveUrl = keepAliveUrl,
+                            logoutUrl = logoutUrl,
+                            magicToken = extractMagicFromUrl(keepAliveUrl),
+                            remainingSeconds = remaining,
+                            detail = "Connected"
+                        )
+                    }
+                    return AuthOutcome.Error("Portal logged in, but Wi-Fi has no internet yet. Retrying...")
                 }
 
-                if (isInternetReachableFast()) {
+                if (waitForRealInternet()) {
                     return AuthOutcome.Authenticated(
                         keepAliveUrl = null,
                         logoutUrl = null,
@@ -443,10 +458,10 @@ class FortiGateClient(
                 host.contains("manuu", ignoreCase = true)
         }
 
+        // Only confirm real internet on hostname probes (proves DNS + HTTP both work, never raw 1.1.1.1 redirect).
         private fun isKnownPublicProbeHost(host: String): Boolean {
-            return host == "1.1.1.1" ||
-                host == "connectivitycheck.gstatic.com" ||
-                host == "neverssl.com"
+            return host == "connectivitycheck.gstatic.com" ||
+                host == "detectportal.firefox.com"
         }
 
         data class ParsedLoginForm(

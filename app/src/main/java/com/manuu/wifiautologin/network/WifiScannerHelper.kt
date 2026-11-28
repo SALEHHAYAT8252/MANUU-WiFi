@@ -245,8 +245,8 @@ object WifiScannerHelper {
             cachedScanTimeMs = now
             return sorted
         }
-        // If OS transiently throttles scanResults while Wi-Fi is ON, serve brief 20s cache instead of empty.
-        if (isWifiEnabled(appContext) && now - cachedScanTimeMs <= 20_000L && cachedScanList.isNotEmpty()) {
+        // If OS transiently throttles scanResults while Wi-Fi is ON, serve 2-min cache instead of empty.
+        if (isWifiEnabled(appContext) && now - cachedScanTimeMs <= 120_000L && cachedScanList.isNotEmpty()) {
             return cachedScanList
         }
         return emptyList()

@@ -142,6 +142,11 @@ object WifiAuthController {
             return
         }
 
+        // Ignore duplicate ENABLED signals when Wi-Fi is already ON so active sessions/timers stay intact.
+        if (_uiState.value.isWifiEnabled) {
+            return
+        }
+
         _uiState.update { cur ->
             cur.copy(
                 state = if (prefs.serviceEnabled) SecurePrefs.STATE_WORKING else SecurePrefs.STATE_IDLE,
@@ -426,13 +431,18 @@ object WifiAuthController {
                     }
                 }
                 val signalInfo = buildSignalSummary(appContext, stronger)
-                val finalSignalText = if (current != null &&
-                    WifiScannerHelper.hasLocationPermission(appContext) &&
-                    !WifiScannerHelper.isLocationServicesEnabled(appContext)
-                ) {
-                    "${current.ssid} • ${current.bandLabel} — Turn ON Phone GPS/Location to scan nearby Wi-Fi"
-                } else {
-                    signalInfo.first
+                val finalSignalText = when {
+                    !WifiScannerHelper.hasLocationPermission(appContext) ->
+                        "${current?.ssid ?: "Wi-Fi"} — Tap Select Wi-Fi → Allow Location to scan APs"
+                    current != null && !WifiScannerHelper.isLocationServicesEnabled(appContext) ->
+                        "${current.ssid} • ${current.bandLabel} — Turn ON Phone GPS/Location to scan nearby Wi-Fi"
+                    else -> signalInfo.first
+                }
+                if (current != null) {
+                    val activeNet = WifiNetworkProvider.findActiveWifiNetwork(appContext)
+                    if (activeNet != null && !WifiNetworkProvider.isWifiValidated(appContext, activeNet)) {
+                        WifiNetworkProvider.reportWifiConnected(appContext, activeNet)
+                    }
                 }
                 _uiState.update { cur ->
                     cur.copy(

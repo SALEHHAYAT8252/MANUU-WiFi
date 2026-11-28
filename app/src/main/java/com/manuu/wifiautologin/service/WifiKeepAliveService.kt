@@ -296,6 +296,7 @@ class WifiKeepAliveService : Service() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
                     WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                        if (isInitialStickyBroadcast) return
                         val state = intent.getIntExtra(
                             WifiManager.EXTRA_WIFI_STATE,
                             WifiManager.WIFI_STATE_UNKNOWN

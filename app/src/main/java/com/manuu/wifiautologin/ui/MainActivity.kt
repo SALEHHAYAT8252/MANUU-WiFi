@@ -254,6 +254,7 @@ class MainActivity : AppCompatActivity() {
         if (wifiStateReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                if (isInitialStickyBroadcast) return
                 if (intent?.action == WifiManager.WIFI_STATE_CHANGED_ACTION) {
                     val state = intent.getIntExtra(
                         WifiManager.EXTRA_WIFI_STATE,
