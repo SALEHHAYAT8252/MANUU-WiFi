@@ -186,6 +186,50 @@
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
+                        <!-- Graphical Mobile-Style Signal Bars for Connected Wi-Fi -->
+                        <LinearLayout
+                            android:id="@+id/mainSignalBarsContainer"
+                            android:layout_width="wrap_content"
+                            android:layout_height="20dp"
+                            android:layout_marginEnd="8dp"
+                            android:gravity="bottom"
+                            android:orientation="horizontal">
+
+                            <View
+                                android:id="@+id/mainSignalBar1"
+                                android:layout_width="4dp"
+                                android:layout_height="5dp"
+                                android:layout_marginEnd="2.5dp"
+                                android:background="@drawable/bg_signal_bar_empty" />
+
+                            <View
+                                android:id="@+id/mainSignalBar2"
+                                android:layout_width="4dp"
+                                android:layout_height="8dp"
+                                android:layout_marginEnd="2.5dp"
+                                android:background="@drawable/bg_signal_bar_empty" />
+
+                            <View
+                                android:id="@+id/mainSignalBar3"
+                                android:layout_width="4dp"
+                                android:layout_height="11dp"
+                                android:layout_marginEnd="2.5dp"
+                                android:background="@drawable/bg_signal_bar_empty" />
+
+                            <View
+                                android:id="@+id/mainSignalBar4"
+                                android:layout_width="4dp"
+                                android:layout_height="15dp"
+                                android:layout_marginEnd="2.5dp"
+                                android:background="@drawable/bg_signal_bar_empty" />
+
+                            <View
+                                android:id="@+id/mainSignalBar5"
+                                android:layout_width="4dp"
+                                android:layout_height="19dp"
+                                android:background="@drawable/bg_signal_bar_empty" />
+                        </LinearLayout>
+
                         <TextView
                             android:id="@+id/tvWifiSignal"
                             android:layout_width="0dp"

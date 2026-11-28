@@ -33,6 +33,7 @@ object WifiAuthController {
         val serviceEnabled: Boolean = false,
         val expiresAtMs: Long = 0L,
         val wifiSignalText: String = "Checking Wi-Fi...",
+        val currentSignalBars: Int = 0,
         val isLowSignal: Boolean = false,
         val strongerSuggestion: WifiScannerHelper.ScannedWifiNetwork? = null,
         val needsWifiSelection: Boolean = false,
@@ -70,12 +71,14 @@ object WifiAuthController {
         }
         val wifiEnabled = WifiScannerHelper.isWifiEnabled(context)
         val signalInfo = buildSignalSummary(context)
+        val bars = if (wifiEnabled) (WifiScannerHelper.getCurrentWifiStatus(context)?.signalBars ?: 0) else 0
         _uiState.value = UiState(
             state = if (!wifiEnabled) SecurePrefs.STATE_IDLE else prefs.lastStatusState,
             statusText = if (!wifiEnabled) "Turn on Wi-Fi first" else cleanStatus,
             serviceEnabled = prefs.serviceEnabled,
             expiresAtMs = if (!wifiEnabled) 0L else prefs.sessionExpiresAtTimestamp,
             wifiSignalText = if (!wifiEnabled) "Wi-Fi is OFF — turn on Wi-Fi first" else signalInfo.first,
+            currentSignalBars = bars,
             isLowSignal = if (!wifiEnabled) true else signalInfo.second,
             strongerSuggestion = if (!wifiEnabled) null else _uiState.value.strongerSuggestion,
             isWifiEnabled = wifiEnabled
@@ -133,6 +136,7 @@ object WifiAuthController {
                     statusText = "Turn on Wi-Fi first",
                     expiresAtMs = 0L,
                     wifiSignalText = "Wi-Fi is OFF — turn on Wi-Fi first",
+                    currentSignalBars = 0,
                     isLowSignal = true,
                     strongerSuggestion = null,
                     needsWifiSelection = false,
@@ -152,6 +156,7 @@ object WifiAuthController {
                 state = if (prefs.serviceEnabled) SecurePrefs.STATE_WORKING else SecurePrefs.STATE_IDLE,
                 statusText = if (prefs.serviceEnabled) "Scanning high-speed Wi-Fi..." else "Stopped",
                 wifiSignalText = "Scanning high-speed Wi-Fi...",
+                currentSignalBars = 0,
                 isLowSignal = false,
                 needsWifiSelection = false,
                 isWifiEnabled = true
@@ -371,6 +376,7 @@ object WifiAuthController {
         _uiState.update { cur ->
             cur.copy(
                 wifiSignalText = text,
+                currentSignalBars = current.signalBars,
                 isLowSignal = signalInfo.second,
                 isWifiEnabled = true
             )
@@ -384,9 +390,9 @@ object WifiAuthController {
             return
         }
         val quickCurrent = WifiScannerHelper.getCurrentWifiStatus(appContext)
-        // Throttle radio-heavy operations: 30s on weak/stalled Wi-Fi, 120s on healthy connected Wi-Fi so full bandwidth stays 100% intact.
-        val isGenWeak = quickCurrent != null && (quickCurrent.rssi in -120..-74 || quickCurrent.linkSpeedMbps in 1..15)
-        val minIntervalMs = if (isGenWeak) 30_000L else 120_000L
+        // Throttle radio-heavy scans: 20s when weak/slow to enable auto-switching, 120s when healthy so full speed stays untouched.
+        val isGenWeak = quickCurrent != null && (quickCurrent.rssi in -120..-70 || quickCurrent.linkSpeedMbps in 1..30)
+        val minIntervalMs = if (isGenWeak) 20_000L else 120_000L
         val now = System.currentTimeMillis()
         if (!force && now - lastSignalScanAtMs < minIntervalMs) {
             if (quickCurrent != null) refreshSignalLabelOnly(appContext)
@@ -419,7 +425,7 @@ object WifiAuthController {
                 val onCampusWifi = current != null && (prefs.isKnownOrManuuSsid(current.ssid) || isOpenCurrent)
 
                 if (onCampusWifi && WifiScannerHelper.hasLocationPermission(appContext)) {
-                    val genuinelyWeakNow = current!!.rssi in -120..-74 || current.linkSpeedMbps in 1..15
+                    val genuinelyWeakNow = current!!.rssi in -120..-70 || current.linkSpeedMbps in 1..30
                     if (genuinelyWeakNow) {
                         stronger = WifiScannerHelper.findStrongerAlternative(
                             context = appContext,
@@ -458,6 +464,7 @@ object WifiAuthController {
                 _uiState.update { cur ->
                     cur.copy(
                         wifiSignalText = finalSignalText,
+                        currentSignalBars = current?.signalBars ?: 0,
                         isLowSignal = onCampusWifi && signalInfo.second,
                         strongerSuggestion = stronger,
                         isWifiEnabled = true
@@ -692,9 +699,9 @@ object WifiAuthController {
             }
         }
 
-        val base = "${current.ssid} • ${current.bandLabel} • ${current.rssi} dBm (${current.qualityLabel})"
+        val base = "${current.ssid} • ${current.bandLabel} (${current.qualityLabel})"
         return if (stronger != null) {
-            "$base — Tap to switch: ${stronger.ssid} (${stronger.bandLabel})" to true
+            "$base — Faster: ${stronger.ssid}" to true
         } else {
             base to current.isLowSignal
         }
@@ -729,6 +736,7 @@ object WifiAuthController {
         prefs.sessionExpiresAtTimestamp = expiresAtMs
 
         val wifiEnabled = WifiScannerHelper.isWifiEnabled(context)
+        val bars = if (wifiEnabled) (WifiScannerHelper.getCurrentWifiStatus(context)?.signalBars ?: 0) else 0
         val signalInfo = buildSignalSummary(context, _uiState.value.strongerSuggestion)
         _uiState.value = UiState(
             state = state,
@@ -736,6 +744,7 @@ object WifiAuthController {
             serviceEnabled = serviceEnabled,
             expiresAtMs = expiresAtMs,
             wifiSignalText = if (!wifiEnabled) "Wi-Fi is OFF — turn on Wi-Fi first" else signalInfo.first,
+            currentSignalBars = bars,
             isLowSignal = if (!wifiEnabled) true else signalInfo.second,
             strongerSuggestion = _uiState.value.strongerSuggestion,
             needsWifiSelection = needsWifiSelection,

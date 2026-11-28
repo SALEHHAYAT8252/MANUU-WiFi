@@ -1,7 +1,6 @@
 {
-  "versionCode": 22,
-  "versionName": "1.3.0",
+  "versionCode": 23,
+  "versionName": "1.3.1",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
-  "windowsUrl": "https://manuuwifi.vercel.app/MANUU-WiFi-Windows.zip",
-  "notes": "Fixed post-login 'portal not reachable' and YouTube/website stalls via DHCP gateway discovery, 20-min keepalive refresh, and automatic retry recovery."
+  "notes": "Added graphical connected Wi-Fi signal bars on home card, 45-second internet stall watchdog auto-relogin, and balanced low-to-high auto-switching."
 }

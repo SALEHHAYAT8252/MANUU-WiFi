@@ -328,6 +328,8 @@ class FortiGateClient(
         return ProbeResult.Unknown
     }
 
+    fun checkInternetWorkingQuick(): Boolean = isInternetReachableFast()
+
     private fun isInternetReachableFast(): Boolean {
         val urls = listOf(
             "http://connectivitycheck.gstatic.com/generate_204",

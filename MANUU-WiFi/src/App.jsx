@@ -21,8 +21,8 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.3.0',
-    versionCode: 22,
+    version: '1.3.1',
+    versionCode: 23,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +30,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Fixed post-login \'portal not reachable\' and YouTube/website stalls via DHCP gateway discovery, 20-min keepalive refresh, and automatic retry recovery.'
+    'Added graphical connected Wi-Fi signal bars on home card, 45-second internet stall watchdog auto-relogin, and balanced low-to-high auto-switching.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -265,23 +265,6 @@ export default function App() {
                 {downloading ? 'Starting Download...' : `Download Android v${stats.version} (.apk)`}
               </span>
             </button>
-
-            <button
-              className="download-btn download-btn-win"
-              onClick={() => handleDownload('MANUU-WiFi-Windows.zip')}
-              disabled={downloading}
-            >
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path
-                  d="M12 3V15M12 15L7 10M12 15L17 10M4 19H20"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              <span>Download Windows v{stats.version} (.zip)</span>
-            </button>
           </div>
 
           <div className="meta-row">
@@ -289,7 +272,7 @@ export default function App() {
             <span>•</span>
             <span>Android 7.0+ ({formatBytes(stats.sizeBytes)})</span>
             <span>•</span>
-            <span>Windows 10/11 (ZIP)</span>
+            <span>100% Offline APK</span>
           </div>
 
           {releaseNotes && (
@@ -330,7 +313,6 @@ export default function App() {
           <ol>
             <li><strong>Android Download:</strong> Tap <strong>Download Android (.apk)</strong>. If Chrome shows <em>&ldquo;File might be harmful&rdquo;</em> (standard for any APK outside Play Store), tap <strong>Download anyway</strong> and open the file.</li>
             <li><strong>If Google Play Protect warns:</strong> Tap <strong>More details → Install anyway</strong>. (If &ldquo;Install anyway&rdquo; does not appear on your phone, open <strong>Play Store → Profile → Play Protect → Settings (gear) → temporarily turn off Scan apps with Play Protect</strong>, install MANUU WiFi, then turn it back on.)</li>
-            <li><strong>Windows:</strong> Download <code>MANUU-WiFi-Windows.zip</code>, right-click → <strong>Extract All</strong>, run <code>MANUU-WiFi.exe</code> (if SmartScreen shows, click <strong>More info → Run anyway</strong>).</li>
             <li>Enter your MANUU Username &amp; Password once and tap <strong>Save Credential</strong>.</li>
           </ol>
         </section>
@@ -381,8 +363,6 @@ export default function App() {
                   onChange={(e) => setPlatform(e.target.value)}
                 >
                   <option value="Android">Android (.apk)</option>
-                  <option value="Windows">Windows (.exe)</option>
-                  <option value="macOS">MacBook</option>
                   <option value="Other">Other</option>
                 </select>
               </div>
@@ -415,7 +395,7 @@ export default function App() {
                 maxLength={500}
                 placeholder={
                   feedbackType === 'issue'
-                    ? 'Mention your phone/laptop model, room/hostel, and what problem happened...'
+                    ? 'Mention your phone model, room/hostel, and what problem happened...'
                     : 'Write how well App working'
                 }
                 value={message}

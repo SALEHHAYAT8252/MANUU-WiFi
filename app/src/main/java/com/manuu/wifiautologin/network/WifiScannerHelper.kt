@@ -57,7 +57,10 @@ object WifiScannerHelper {
             }
 
         val isLowSignal: Boolean
-            get() = rssi in -120..-72
+            get() = rssi in -120..-70
+
+        val signalBars: Int
+            get() = signalBarsForRssi(rssi)
 
         val qualityLabel: String
             get() = when {
@@ -97,13 +100,7 @@ object WifiScannerHelper {
 
         /** Number of graphical mobile-style signal bars (1..5) without showing numeric dBm. */
         val signalBars: Int
-            get() = when {
-                rssi >= -55 -> 5
-                rssi >= -63 -> 4
-                rssi >= -71 -> 3
-                rssi >= -79 -> 2
-                else -> 1
-            }
+            get() = signalBarsForRssi(rssi)
 
         /** Higher score = stronger signal + strong preference for 5 GHz / 6 GHz high-speed bands. */
         val score: Int
@@ -112,6 +109,15 @@ object WifiScannerHelper {
                 frequencyMhz >= 4900 -> 15
                 else -> 0
             }
+    }
+
+    fun signalBarsForRssi(rssi: Int): Int = when {
+        rssi <= -127 || rssi == 0 -> 0
+        rssi >= -55 -> 5
+        rssi >= -63 -> 4
+        rssi >= -71 -> 3
+        rssi >= -79 -> 2
+        else -> 1
     }
 
     fun isWifiEnabled(context: Context): Boolean {
@@ -274,8 +280,8 @@ object WifiScannerHelper {
         isCampusSsid: (String) -> Boolean
     ): ScannedWifiNetwork? {
         if (!isCampusSsid(current.ssid) && !allowOpenCurrent) return null
-        // Never trigger a radio-stalling scan unless current connection is genuinely weak or stalled.
-        val isGenWeak = current.rssi in -120..-74 || current.linkSpeedMbps in 1..15
+        // Scan only when current connection signal or link speed is low, preserving fast Wi-Fi bandwidth.
+        val isGenWeak = current.rssi in -120..-70 || current.linkSpeedMbps in 1..30
         if (!isGenWeak) return null
 
         val scanned = scanAvailableNetworks(context, triggerNewScan = true)
@@ -284,7 +290,10 @@ object WifiScannerHelper {
         val candidates = scanned.filter { candidate ->
             val eligibleNetwork = isCampusSsid(candidate.ssid) || candidate.isOpenNetwork
             val differentSsid = !candidate.ssid.equals(current.ssid, ignoreCase = true)
-            val clearlyFaster = candidate.rssi >= -62 && candidate.score >= (current.rssi + 12)
+            val clearlyFaster = candidate.rssi >= -68 && (
+                candidate.score >= (current.rssi + 10) ||
+                    (candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900 && candidate.rssi >= -66)
+                )
             eligibleNetwork && differentSsid && clearlyFaster
         }
 

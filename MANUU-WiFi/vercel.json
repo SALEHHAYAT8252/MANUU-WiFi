@@ -24,19 +24,6 @@
           "value": "attachment; filename=\"MANUU-WiFi.apk\""
         }
       ]
-    },
-    {
-      "source": "/MANUU-WiFi-Windows.zip",
-      "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/zip"
-        },
-        {
-          "key": "Content-Disposition",
-          "value": "attachment; filename=\"MANUU-WiFi-Windows.zip\""
-        }
-      ]
     }
   ]
 }

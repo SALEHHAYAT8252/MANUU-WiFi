@@ -685,6 +685,7 @@ class MainActivity : AppCompatActivity() {
 
             binding.tvWifiSignal.text = "Wi-Fi is OFF — turn on Wi-Fi first"
             binding.tvWifiSignal.setTextColor(ContextCompat.getColor(this, R.color.brand_red))
+            renderMainSignalBars(0, isLow = true)
             binding.btnSelectWifi.text = getString(R.string.btn_select_wifi)
 
             binding.btnLoginNow.isEnabled = true
@@ -730,6 +731,7 @@ class MainActivity : AppCompatActivity() {
                 if (ui.isLowSignal) R.color.brand_red else R.color.text_secondary
             )
         )
+        renderMainSignalBars(ui.currentSignalBars, ui.isLowSignal)
         binding.btnSelectWifi.text = when {
             ui.needsWifiSelection -> getString(R.string.btn_select_wifi)
             ui.strongerSuggestion != null -> "Switch Wi-Fi"
@@ -852,6 +854,34 @@ class MainActivity : AppCompatActivity() {
         ).show()
         if (!AppUpdateManager.openUpdateDownloadInBrowser(this, info.apkUrl)) {
             openWebsite()
+        }
+    }
+
+    private fun renderMainSignalBars(filledCount: Int, isLow: Boolean) {
+        val bars = listOf(
+            binding.mainSignalBar1,
+            binding.mainSignalBar2,
+            binding.mainSignalBar3,
+            binding.mainSignalBar4,
+            binding.mainSignalBar5
+        )
+        val activeColor = ContextCompat.getColor(
+            this,
+            when {
+                filledCount >= 4 && !isLow -> R.color.brand_green
+                filledCount == 3 && !isLow -> R.color.brand_cyan_dark
+                filledCount == 2 -> R.color.brand_amber
+                else -> R.color.brand_red
+            }
+        )
+        bars.forEachIndexed { idx, bar ->
+            if (idx < filledCount) {
+                bar.setBackgroundResource(R.drawable.bg_signal_bar_filled)
+                bar.backgroundTintList = ColorStateList.valueOf(activeColor)
+            } else {
+                bar.setBackgroundResource(R.drawable.bg_signal_bar_empty)
+                bar.backgroundTintList = null
+            }
         }
     }
 

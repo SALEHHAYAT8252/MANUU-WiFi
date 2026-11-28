@@ -24,6 +24,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.manuu.wifiautologin.R
 import com.manuu.wifiautologin.data.SecurePrefs
+import com.manuu.wifiautologin.network.FortiGateClient
 import com.manuu.wifiautologin.network.WifiNetworkProvider
 import com.manuu.wifiautologin.network.WifiScannerHelper
 import com.manuu.wifiautologin.ui.MainActivity
@@ -57,6 +58,10 @@ class WifiKeepAliveService : Service() {
     private var createdAtMs: Long = 0L
     private var lastConnectivityReportMs: Long = 0L
     private var lastBssidCheckMs: Long = 0L
+    private var lastUnvalidatedReloginMs: Long = 0L
+
+    @Volatile
+    private var wasValidated: Boolean = false
 
     @Volatile
     private var hadWifiOnCreate: Boolean = false
@@ -219,14 +224,19 @@ class WifiKeepAliveService : Service() {
                     NetworkCapabilities.NET_CAPABILITY_VALIDATED
                 )
                 if (hasCaptive && !WifiAuthController.credentialsRejected) {
-                    WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 200L)
+                    WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 200L, silentIfActive = false)
                 } else if (!validated && WifiAuthController.uiState.value.state == SecurePrefs.STATE_ACTIVE) {
                     val now = System.currentTimeMillis()
-                    if (now - lastConnectivityReportMs >= 20_000L) {
+                    if (wasValidated && now - lastUnvalidatedReloginMs >= 15_000L && !WifiAuthController.credentialsRejected) {
+                        lastUnvalidatedReloginMs = now
+                        // Internet validation dropped on active Wi-Fi — re-verify & re-authenticate portal immediately.
+                        WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 150L, silentIfActive = false)
+                    } else if (now - lastConnectivityReportMs >= 20_000L) {
                         lastConnectivityReportMs = now
                         WifiNetworkProvider.reportWifiConnected(this@WifiKeepAliveService, network)
                     }
                 }
+                wasValidated = validated
                 val now = System.currentTimeMillis()
                 if (now - lastBssidCheckMs >= 2000L) {
                     lastBssidCheckMs = now
@@ -340,7 +350,7 @@ class WifiKeepAliveService : Service() {
                     WifiManager.RSSI_CHANGED_ACTION -> {
                         if (!prefs.serviceEnabled) return
                         val rssi = WifiScannerHelper.getCurrentWifiStatus(this@WifiKeepAliveService)?.rssi ?: 0
-                        if (rssi in -120..-74) {
+                        if (rssi in -120..-70) {
                             WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
                         } else {
                             WifiAuthController.refreshSignalLabelOnly(this@WifiKeepAliveService)
@@ -416,11 +426,30 @@ class WifiKeepAliveService : Service() {
     private fun restartPeriodicLoop() {
         periodicJob?.cancel()
         periodicJob = serviceScope.launch {
-            val intervalMs = 20L * 60L * 1000L
+            var lastKeepAliveMs = System.currentTimeMillis()
             while (isActive && prefs.serviceEnabled) {
-                delay(intervalMs)
-                if (prefs.serviceEnabled && !WifiAuthController.credentialsRejected) {
+                // Lightweight 45s connectivity watchdog detects silent firewall/portal stalls while Wi-Fi signal stays high.
+                delay(45_000L)
+                if (!isActive || !prefs.serviceEnabled || WifiAuthController.credentialsRejected) continue
+                val wifiNet = WifiNetworkProvider.findActiveWifiNetwork(this@WifiKeepAliveService) ?: continue
+
+                val now = System.currentTimeMillis()
+                if (now - lastKeepAliveMs >= 20L * 60L * 1000L) {
+                    lastKeepAliveMs = now
                     WifiAuthController.runCheckBlocking(this@WifiKeepAliveService, silentIfActive = true)
+                    continue
+                }
+
+                if (WifiAuthController.uiState.value.state == SecurePrefs.STATE_ACTIVE) {
+                    val quickClient = FortiGateClient(wifiNet, SecurePrefs.PORTAL_BASE_URL)
+                    val ok = quickClient.checkInternetWorkingQuick()
+                    if (!ok) {
+                        delay(400L)
+                        if (!quickClient.checkInternetWorkingQuick()) {
+                            lastKeepAliveMs = System.currentTimeMillis()
+                            WifiAuthController.runCheckBlocking(this@WifiKeepAliveService, silentIfActive = false)
+                        }
+                    }
                 }
             }
         }
