@@ -295,14 +295,14 @@ class MainActivity : AppCompatActivity() {
             prefs.password = newPass
 
             when {
-                !alreadyConnected -> {
-                    Toast.makeText(this, "Credential saved", Toast.LENGTH_SHORT).show()
-                    requestNotifyPermissionAndStart(reconnect = false)
-                }
-
                 credentialsChanged -> {
                     Toast.makeText(this, "New credential saved — connecting...", Toast.LENGTH_SHORT).show()
                     requestNotifyPermissionAndStart(reconnect = true)
+                }
+
+                !alreadyConnected -> {
+                    Toast.makeText(this, "Credential saved", Toast.LENGTH_SHORT).show()
+                    requestNotifyPermissionAndStart(reconnect = false)
                 }
 
                 else -> {

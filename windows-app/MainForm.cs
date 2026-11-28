@@ -583,8 +583,6 @@ namespace ManuuWifiDesktop
             _serviceEnabled = false;
             _credentialsRejected = false;
             _keepAliveTimer.Stop();
-            _keepAliveUrl = null;
-            _logoutUrl = null;
             _expiresAtUtc = DateTime.MinValue;
             _state = AuthState.Stopped;
             _statusDetail = "";

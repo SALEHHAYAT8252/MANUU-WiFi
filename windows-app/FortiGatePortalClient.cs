@@ -34,8 +34,9 @@ namespace ManuuWifiDesktop
     {
         private static readonly string[] ProbeUrls =
         {
-            "http://1.1.1.1/",
             "http://connectivitycheck.gstatic.com/generate_204",
+            "http://detectportal.firefox.com/success.txt",
+            "http://www.msftconnecttest.com/connecttest.txt",
             "http://neverssl.com/"
         };
 
@@ -225,6 +226,15 @@ namespace ManuuWifiDesktop
                     }
 
                     if (http.StatusCode == 204)
+                    {
+                        isOnline = true;
+                        return;
+                    }
+                    if (http.StatusCode >= 200 && http.StatusCode < 300 &&
+                        ((ContainsIgnoreCase(current, "detectportal.firefox.com") &&
+                          string.Equals((http.Body ?? "").Trim(), "success", StringComparison.OrdinalIgnoreCase)) ||
+                         (ContainsIgnoreCase(current, "msftconnecttest.com") &&
+                          ContainsIgnoreCase(http.Body, "Microsoft Connect Test"))))
                     {
                         isOnline = true;
                         return;

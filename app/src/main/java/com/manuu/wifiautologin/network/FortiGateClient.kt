@@ -225,6 +225,15 @@ class FortiGateClient(
                     if (code == 204) {
                         return ProbeResult.Online
                     }
+                    if (code in 200..299 && (
+                            (currentUrl.contains("detectportal.firefox.com", ignoreCase = true) &&
+                                body.trim().equals("success", ignoreCase = true)) ||
+                                (currentUrl.contains("msftconnecttest.com", ignoreCase = true) &&
+                                    body.contains("Microsoft Connect Test", ignoreCase = true))
+                            )
+                    ) {
+                        return ProbeResult.Online
+                    }
 
                     if (currentUrl.contains("fgtauth", ignoreCase = true) ||
                         (body.contains("fgtauth", ignoreCase = true) && body.contains("<form", ignoreCase = true))
@@ -397,10 +406,11 @@ class FortiGateClient(
         private const val MAX_REDIRECT_HOPS = 4
         private const val THREE_HOURS_SECONDS = 3L * 60L * 60L
 
-        // Standard captive portal check first for fastest FortiGate interception.
+        // Standard captive portal probes (no HTTPS redirect ambiguity).
         private val PROBE_URLS = listOf(
             "http://connectivitycheck.gstatic.com/generate_204",
-            "http://1.1.1.1/",
+            "http://detectportal.firefox.com/success.txt",
+            "http://www.msftconnecttest.com/connecttest.txt",
             "http://neverssl.com/"
         )
 

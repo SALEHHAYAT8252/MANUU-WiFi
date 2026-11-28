@@ -134,7 +134,6 @@ object WifiAuthController {
         activeCheckJob = null
 
         prefs.serviceEnabled = false
-        prefs.clearSessionUrls()
         publish(appContext, SecurePrefs.STATE_IDLE, "Stopped", false, 0L)
 
         try {
