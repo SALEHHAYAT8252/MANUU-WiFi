@@ -58,6 +58,18 @@ class SecurePrefs(context: Context) {
             statePrefs.edit().putBoolean(KEY_PROMPTED_PERMS, value).apply()
         }
 
+    var hasPromptedBatteryOpt: Boolean
+        get() = statePrefs.getBoolean(KEY_PROMPTED_BATTERY, false)
+        set(value) {
+            statePrefs.edit().putBoolean(KEY_PROMPTED_BATTERY, value).apply()
+        }
+
+    var hasPromptedWifiSave: Boolean
+        get() = statePrefs.getBoolean(KEY_PROMPTED_WIFI_SAVE, false)
+        set(value) {
+            statePrefs.edit().putBoolean(KEY_PROMPTED_WIFI_SAVE, value).apply()
+        }
+
     var keepAliveUrl: String?
         get() = statePrefs.getString(KEY_KEEPALIVE_URL, null)
         set(value) {
@@ -161,5 +173,7 @@ class SecurePrefs(context: Context) {
         private const val KEY_LAST_PORTAL_ORIGIN = "last_portal_origin"
         private const val KEY_KNOWN_CAMPUS_SSIDS = "known_campus_ssids"
         private const val KEY_PROMPTED_PERMS = "prompted_startup_perms"
+        private const val KEY_PROMPTED_BATTERY = "prompted_battery_opt"
+        private const val KEY_PROMPTED_WIFI_SAVE = "prompted_wifi_save"
     }
 }

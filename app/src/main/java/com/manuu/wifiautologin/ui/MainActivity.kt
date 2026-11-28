@@ -57,10 +57,13 @@ class MainActivity : AppCompatActivity() {
     private val startupPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
+        WifiScannerHelper.triggerWifiScanIfPermitted(this, minIntervalMs = 300L)
         WifiAuthController.evaluateWifiHealthAsync(this, force = true)
         if (pendingStartAfterPermission) {
             pendingStartAfterPermission = false
             dispatchStart(pendingForceReconnect)
+        } else {
+            promptPostPermissionSetupIfNeeded()
         }
     }
 
@@ -69,16 +72,17 @@ class MainActivity : AppCompatActivity() {
     private var promptedUpdateCode: Long = -1L
     private var isCheckingUpdate: Boolean = false
     private var pendingWifiSelectionPrompt: Boolean = false
+    private var promptedMissingPermsThisLaunch: Boolean = false
 
     private val locationPermLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        if (WifiScannerHelper.hasLocationPermission(this)) {
             showWifiPickerDialog()
         } else {
             Toast.makeText(
                 this,
-                "Location permission is needed to scan Wi-Fi bands. Opening system Wi-Fi...",
+                "Precise Location & Nearby Wi-Fi permissions are needed to scan Wi-Fi bands. Opening system Wi-Fi...",
                 Toast.LENGTH_SHORT
             ).show()
             WifiScannerHelper.openSystemWifiPicker(this)
@@ -101,9 +105,16 @@ class MainActivity : AppCompatActivity() {
         populateSavedInputs()
         wireButtons()
         observeAuthState()
-        if (!prefs.hasPromptedStartupPermissions) {
-            prefs.hasPromptedStartupPermissions = true
+
+        val requestedStartup = if (!promptedMissingPermsThisLaunch) {
+            promptedMissingPermsThisLaunch = true
             requestMissingStartupPermissions(startAfter = false, includeLocation = true)
+        } else {
+            false
+        }
+        if (!requestedStartup) {
+            WifiScannerHelper.triggerWifiScanIfPermitted(this, minIntervalMs = 2000L)
+            promptPostPermissionSetupIfNeeded()
         }
     }
 
@@ -341,7 +352,14 @@ class MainActivity : AppCompatActivity() {
         binding.btnSelectWifi.setOnClickListener {
             if (!ensureWifiOnBeforeAction()) return@setOnClickListener
             if (!WifiScannerHelper.hasLocationPermission(this)) {
-                locationPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                val wifiPerms = mutableListOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    wifiPerms.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+                }
+                locationPermLauncher.launch(wifiPerms.toTypedArray())
             } else {
                 showWifiPickerDialog()
             }
@@ -508,20 +526,29 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val current = WifiScannerHelper.getCurrentWifiStatus(this)
-        val initialNetworks = WifiScannerHelper.scanAvailableNetworks(this, triggerNewScan = true)
-        if (initialNetworks.isNotEmpty()) {
-            presentWifiPickerList(initialNetworks, current)
-            return
-        }
-
-        // Wait briefly (~2s) for an async hardware scan after Wi-Fi turns ON before reporting empty.
-        Toast.makeText(this, "Scanning available Wi-Fi points...", Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
+            // 1. Read existing OS scan cache off main thread immediately (<20ms) while kicking off a background refresh.
+            val quickResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val cur = WifiScannerHelper.getCurrentWifiStatus(this@MainActivity)
+                val net = WifiScannerHelper.scanAvailableNetworks(this@MainActivity, triggerNewScan = false)
+                cur to net
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (quickResult.second.isNotEmpty()) {
+                WifiScannerHelper.triggerWifiScanIfPermitted(this@MainActivity, minIntervalMs = 8000L)
+                presentWifiPickerList(quickResult.second.take(20), quickResult.first)
+                return@launch
+            }
+
+            // 2. Only wait briefly if OS cache was completely cold.
+            Toast.makeText(this@MainActivity, "Scanning available Wi-Fi points...", Toast.LENGTH_SHORT).show()
+            WifiScannerHelper.triggerWifiScanIfPermitted(this@MainActivity, minIntervalMs = 500L)
             var scannedNetworks = emptyList<WifiScannerHelper.ScannedWifiNetwork>()
-            for (i in 0 until 4) {
-                kotlinx.coroutines.delay(500L)
-                scannedNetworks = WifiScannerHelper.scanAvailableNetworks(this@MainActivity, triggerNewScan = false)
+            for (i in 0 until 3) {
+                kotlinx.coroutines.delay(400L)
+                scannedNetworks = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    WifiScannerHelper.scanAvailableNetworks(this@MainActivity, triggerNewScan = false)
+                }
                 if (scannedNetworks.isNotEmpty()) break
             }
             if (isFinishing || isDestroyed) return@launch
@@ -535,7 +562,10 @@ class MainActivity : AppCompatActivity() {
                     .setNegativeButton("Close", null)
                     .show()
             } else {
-                presentWifiPickerList(scannedNetworks, WifiScannerHelper.getCurrentWifiStatus(this@MainActivity))
+                val cur = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    WifiScannerHelper.getCurrentWifiStatus(this@MainActivity)
+                }
+                presentWifiPickerList(scannedNetworks.take(20), cur)
             }
         }
     }
@@ -701,11 +731,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestMissingStartupPermissions(startAfter: Boolean, includeLocation: Boolean): Boolean {
         val needed = mutableListOf<String>()
-        if (includeLocation &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (includeLocation) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                needed.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                needed.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -717,6 +759,45 @@ class MainActivity : AppCompatActivity() {
         pendingStartAfterPermission = startAfter
         startupPermissionsLauncher.launch(needed.toTypedArray())
         return true
+    }
+
+    private fun promptPostPermissionSetupIfNeeded() {
+        if (isFinishing || isDestroyed) return
+        if (!prefs.hasPromptedBatteryOpt && !WifiScannerHelper.isIgnoringBatteryOptimizations(this)) {
+            prefs.hasPromptedBatteryOpt = true
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Keep Auto-Connect Active")
+                .setMessage("Allow unrestricted battery usage so ManuuNet stays connected and auto-switches Wi-Fi smoothly in the background.")
+                .setPositiveButton("Allow Now") { _, _ ->
+                    WifiScannerHelper.requestIgnoreBatteryOptimizations(this)
+                }
+                .setNegativeButton("Later", null)
+                .show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            !prefs.hasPromptedWifiSave &&
+            WifiScannerHelper.isWifiEnabled(this) &&
+            WifiScannerHelper.hasLocationPermission(this)
+        ) {
+            prefs.hasPromptedWifiSave = true
+            lifecycleScope.launch {
+                val candidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    WifiScannerHelper.scanAvailableNetworks(this@MainActivity, triggerNewScan = true)
+                        .filter { it.isOpenNetwork }
+                }
+                if (candidates.isNotEmpty() && !isFinishing && !isDestroyed) {
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle("Enable Auto-Connect Wi-Fi")
+                        .setMessage("Save campus open Wi-Fi networks (${candidates.take(3).joinToString { it.ssid }}) once so your phone connects and switches automatically without asking.")
+                        .setPositiveButton("Save Wi-Fi Now") { _, _ ->
+                            WifiScannerHelper.openWifiSaveOrPanel(this@MainActivity, candidates)
+                        }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            }
+        }
     }
 
     private fun dispatchStart(reconnect: Boolean) {

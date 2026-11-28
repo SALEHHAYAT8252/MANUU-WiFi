@@ -11,8 +11,8 @@ android {
         applicationId = "com.manuu.wifiautologin"
         minSdk = 24
         targetSdk = 35
-        versionCode = 32
-        versionName = "1.4.0"
+        versionCode = 33
+        versionName = "1.4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

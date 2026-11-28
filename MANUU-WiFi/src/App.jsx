@@ -67,8 +67,8 @@ const HOW_TO_USE_CARDS = [
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.4.0',
-    versionCode: 32,
+    version: '1.4.1',
+    versionCode: 33,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -76,7 +76,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Fixed slow portal probing spinner, BSSID-to-SSID recovery for auto-switching, suggestion ranking priority bug, and added 1-tap Save Campus Wi-Fi flow on Android 11+.'
+    'Requests all required Android 12-15 Wi-Fi/Location/Nearby/Battery permissions on install, instant cache-first Wi-Fi scanning, and 1-tap campus Wi-Fi save setup.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');

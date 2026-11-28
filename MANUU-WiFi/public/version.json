@@ -1,6 +1,6 @@
 {
-  "versionCode": 32,
-  "versionName": "1.4.0",
+  "versionCode": 33,
+  "versionName": "1.4.1",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
-  "notes": "Fixed slow portal probing spinner, BSSID-to-SSID recovery for auto-switching, suggestion ranking priority bug, and added 1-tap Save Campus Wi-Fi flow on Android 11+."
+  "notes": "Requests all required Android 12-15 Wi-Fi/Location/Nearby/Battery permissions on install, instant cache-first Wi-Fi scanning, and 1-tap campus Wi-Fi save setup."
 }
