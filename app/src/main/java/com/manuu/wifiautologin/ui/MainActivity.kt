@@ -3,8 +3,10 @@ package com.manuu.wifiautologin.ui
 import android.Manifest
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -248,8 +250,13 @@ class MainActivity : AppCompatActivity() {
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.help_title)
                 .setMessage(R.string.help_message)
+                .setNeutralButton(R.string.btn_visit_website) { _, _ -> openWebsite() }
                 .setPositiveButton("OK", null)
                 .show()
+        }
+
+        binding.btnVisitWebsite.setOnClickListener {
+            openWebsite()
         }
 
         binding.btnSelectWifi.setOnClickListener {
@@ -318,6 +325,15 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             WifiAuthController.stopAll(this)
+        }
+    }
+
+    private fun openWebsite() {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.website_url)))
+            startActivity(intent)
+        } catch (_: Throwable) {
+            Toast.makeText(this, "No browser found to open website", Toast.LENGTH_SHORT).show()
         }
     }
 

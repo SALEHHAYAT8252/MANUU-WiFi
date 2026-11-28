@@ -344,6 +344,21 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnVisitWebsite"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="14dp"
+                android:text="@string/btn_visit_website"
+                android:textAllCaps="false"
+                android:textColor="@color/brand_navy"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                app:cornerRadius="14dp"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1.5dp" />
+
         </LinearLayout>
     </ScrollView>
 

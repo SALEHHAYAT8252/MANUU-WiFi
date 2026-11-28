@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Net.NetworkInformation;
@@ -125,11 +126,26 @@ namespace ManuuWifiDesktop
                 AutoSize = true
             };
 
+            var btnWebsite = new Button
+            {
+                Text = "Website",
+                Size = new Size(76, 32),
+                Location = new Point(264, 20),
+                FlatStyle = FlatStyle.Flat,
+                ForeColor = Color.White,
+                BackColor = BrandNavyLight,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnWebsite.FlatAppearance.BorderColor = Color.FromArgb(100, 116, 139);
+            btnWebsite.FlatAppearance.BorderSize = 1;
+            btnWebsite.Click += (s, e) => OpenWebsite();
+
             var btnHelp = new Button
             {
                 Text = "Help",
-                Size = new Size(76, 32),
-                Location = new Point(346, 20),
+                Size = new Size(72, 32),
+                Location = new Point(348, 20),
                 FlatStyle = FlatStyle.Flat,
                 ForeColor = Color.White,
                 BackColor = BrandNavyLight,
@@ -141,6 +157,7 @@ namespace ManuuWifiDesktop
             btnHelp.Click += (s, e) => ShowHelpDialog();
 
             _headerPanel.Controls.Add(lblTitle);
+            _headerPanel.Controls.Add(btnWebsite);
             _headerPanel.Controls.Add(btnHelp);
             Controls.Add(_headerPanel);
 
@@ -796,6 +813,21 @@ namespace ManuuWifiDesktop
                 dlg.Controls.Add(lb);
                 dlg.Controls.Add(btnConnect);
                 dlg.ShowDialog(this);
+            }
+        }
+
+        private void OpenWebsite()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "https://manuuwifi.vercel.app/",
+                    UseShellExecute = true
+                });
+            }
+            catch
+            {
             }
         }
 

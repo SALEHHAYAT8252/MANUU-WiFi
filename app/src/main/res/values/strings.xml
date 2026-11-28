@@ -7,6 +7,8 @@
     <string name="btn_login">Login</string>
     <string name="btn_stop">Stop</string>
     <string name="btn_help">Help</string>
+    <string name="btn_visit_website">Visit Website</string>
+    <string name="website_url">https://manuuwifi.vercel.app/</string>
     <string name="btn_select_wifi">Select Wi-Fi</string>
     <string name="notification_channel_name">Wi-Fi Keepalive Service</string>
     <string name="notification_channel_desc">Keeps your MANUU Wi-Fi session active and auto-logs in across rooms</string>

@@ -6,7 +6,7 @@ export const COUNTER_DOC_ID = 'manuu_wifi_apk_downloads';
 let cachedClient = null;
 let cachedPromise = null;
 
-export async function getDownloadsCollection() {
+async function getDb() {
   const rawUri = (process.env.MONGODB_URI || '').trim();
   const uri = rawUri.replace(/^["']|["']$/g, '').trim();
   if (!uri) {
@@ -14,7 +14,7 @@ export async function getDownloadsCollection() {
   }
 
   if (cachedClient) {
-    return cachedClient.db(MONGODB_DB).collection('downloads');
+    return cachedClient.db(MONGODB_DB);
   }
 
   if (!cachedPromise) {
@@ -36,5 +36,15 @@ export async function getDownloadsCollection() {
   }
 
   const client = await cachedPromise;
-  return client.db(MONGODB_DB).collection('downloads');
+  return client.db(MONGODB_DB);
+}
+
+export async function getDownloadsCollection() {
+  const db = await getDb();
+  return db.collection('downloads');
+}
+
+export async function getFeedbackCollection() {
+  const db = await getDb();
+  return db.collection('feedbacks');
 }

@@ -12,15 +12,17 @@ const PORT = Number(process.env.PORT) || 5000;
 const MONGODB_URI = (process.env.MONGODB_URI || '').trim();
 const MONGODB_DB = (process.env.MONGODB_DB || 'manuu_wifi').trim();
 const APK_FILENAME = 'MANUU-WiFi.apk';
-const APK_VERSION = '1.1.5';
+const APK_VERSION = '1.1.6';
 const COUNTER_DOC_ID = 'manuu_wifi_apk_downloads';
 
 const app = express();
 app.use(express.json());
 
 let statsCollection = null;
+let feedbackCollection = null;
 let dbConnected = false;
 let memoryFallbackCount = 0;
+const memoryFeedbacks = [];
 
 function resolveApkPath() {
   const localPublicPath = path.join(__dirname, 'public', APK_FILENAME);
@@ -32,17 +34,16 @@ function resolveApkPath() {
 
 async function initMongo() {
   if (!MONGODB_URI) {
-    console.warn('[MongoDB] MONGODB_URI is not set in .env — using in-memory fallback counter until configured.');
+    console.warn('[MongoDB] MONGODB_URI is not set in .env — using in-memory fallback.');
     return;
   }
 
   try {
-    const client = new MongoClient(MONGODB_URI, {
-      serverSelectionTimeoutMS: 8000
-    });
+    const client = new MongoClient(MONGODB_URI, { serverSelectionTimeoutMS: 8000 });
     await client.connect();
     const db = client.db(MONGODB_DB);
     statsCollection = db.collection('downloads');
+    feedbackCollection = db.collection('feedbacks');
     await statsCollection.updateOne(
       { _id: COUNTER_DOC_ID },
       { $setOnInsert: { count: 0, createdAt: new Date() } },
@@ -53,6 +54,7 @@ async function initMongo() {
   } catch (err) {
     dbConnected = false;
     statsCollection = null;
+    feedbackCollection = null;
     console.error('[MongoDB] Connection failed:', err.message);
   }
 }
@@ -69,14 +71,8 @@ async function incrementDownloadCount() {
   if (dbConnected && statsCollection) {
     const result = await statsCollection.findOneAndUpdate(
       { _id: COUNTER_DOC_ID },
-      {
-        $inc: { count: 1 },
-        $set: { updatedAt: new Date() }
-      },
-      {
-        upsert: true,
-        returnDocument: 'after'
-      }
+      { $inc: { count: 1 }, $set: { updatedAt: new Date() } },
+      { upsert: true, returnDocument: 'after' }
     );
     return result?.count ?? 1;
   }
@@ -97,7 +93,7 @@ app.get('/api/downloads', async (_req, res) => {
       apkAvailable: Boolean(apkPath),
       dbConnected
     });
-  } catch (err) {
+  } catch {
     res.status(500).json({ error: 'Failed to read download stats' });
   }
 });
@@ -115,25 +111,75 @@ app.post('/api/downloads', async (_req, res) => {
       apkAvailable: Boolean(apkPath),
       dbConnected
     });
-  } catch (err) {
+  } catch {
     res.status(500).json({ error: 'Failed to update download stats' });
   }
 });
 
-app.get('/api/download', async (_req, res) => {
+app.get('/api/feedbacks', async (_req, res) => {
   try {
-    const apkPath = resolveApkPath();
-    if (!apkPath) {
-      return res.status(404).json({ error: 'APK file not found on server' });
+    if (dbConnected && feedbackCollection) {
+      const docs = await feedbackCollection.find({}).sort({ createdAt: -1 }).limit(100).toArray();
+      return res.json({
+        feedbacks: docs.map((d) => ({
+          id: String(d._id),
+          name: d.name || 'Student',
+          rating: d.rating || 5,
+          message: d.message || '',
+          createdAt: d.createdAt ? new Date(d.createdAt).toISOString() : null
+        })),
+        dbConnected: true
+      });
     }
-    await incrementDownloadCount();
-    res.download(apkPath, APK_FILENAME);
-  } catch (err) {
-    res.status(500).json({ error: 'Download failed' });
+    return res.json({ feedbacks: memoryFeedbacks, dbConnected: false });
+  } catch {
+    res.status(500).json({ error: 'Failed to load feedbacks' });
   }
 });
 
-// Serve built React app in production
+app.post('/api/feedbacks', async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim().slice(0, 60);
+    const message = String(req.body?.message || '').trim().slice(0, 500);
+    const rawRating = Number(req.body?.rating);
+    const rating = Number.isFinite(rawRating) ? Math.min(5, Math.max(1, Math.round(rawRating))) : 5;
+
+    if (name.length < 2) {
+      return res.status(400).json({ error: 'Please enter your name (at least 2 characters).' });
+    }
+    if (message.length < 3) {
+      return res.status(400).json({ error: 'Please enter your feedback message.' });
+    }
+
+    const item = { name, rating, message, createdAt: new Date() };
+    if (dbConnected && feedbackCollection) {
+      const inserted = await feedbackCollection.insertOne(item);
+      return res.status(201).json({
+        feedback: {
+          id: String(inserted.insertedId),
+          name: item.name,
+          rating: item.rating,
+          message: item.message,
+          createdAt: item.createdAt.toISOString()
+        },
+        dbConnected: true
+      });
+    }
+
+    const memItem = {
+      id: String(Date.now()),
+      name: item.name,
+      rating: item.rating,
+      message: item.message,
+      createdAt: item.createdAt.toISOString()
+    };
+    memoryFeedbacks.unshift(memItem);
+    return res.status(201).json({ feedback: memItem, dbConnected: false });
+  } catch {
+    res.status(500).json({ error: 'Failed to submit feedback' });
+  }
+});
+
 const distDir = path.join(__dirname, 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));

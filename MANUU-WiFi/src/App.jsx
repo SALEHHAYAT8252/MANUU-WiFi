@@ -5,10 +5,23 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatDate(iso) {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleDateString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    });
+  } catch {
+    return '';
+  }
+}
+
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.1.5',
+    version: '1.1.6',
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -18,12 +31,18 @@ export default function App() {
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
 
+  const [feedbacks, setFeedbacks] = useState([]);
+  const [loadingFeedbacks, setLoadingFeedbacks] = useState(true);
+  const [name, setName] = useState('');
+  const [rating, setRating] = useState(5);
+  const [message, setMessage] = useState('');
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [feedbackNotice, setFeedbackNotice] = useState({ type: '', text: '' });
+
   async function fetchStats() {
     try {
       const res = await fetch('/api/downloads', { cache: 'no-store' });
-      if (!res.ok) {
-        throw new Error(`API returned ${res.status}`);
-      }
+      if (!res.ok) throw new Error(`API returned ${res.status}`);
       const data = await res.json();
       setStats(data);
       setError('');
@@ -32,15 +51,29 @@ export default function App() {
     }
   }
 
+  async function fetchFeedbacks() {
+    try {
+      const res = await fetch('/api/feedbacks', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setFeedbacks(Array.isArray(data.feedbacks) ? data.feedbacks : []);
+      }
+    } catch {
+      // ignore initial feedback fetch errors
+    } finally {
+      setLoadingFeedbacks(false);
+    }
+  }
+
   useEffect(() => {
     fetchStats();
+    fetchFeedbacks();
   }, []);
 
   async function handleDownload(targetFile = 'MANUU-WiFi.apk') {
     if (downloading || !stats.apkAvailable) return;
     setDownloading(true);
 
-    // Start direct CDN download immediately
     const link = document.createElement('a');
     link.href = `/${targetFile}`;
     link.download = targetFile;
@@ -48,7 +81,6 @@ export default function App() {
     link.click();
     link.remove();
 
-    // Persist download increment in MongoDB Atlas
     try {
       const res = await fetch('/api/downloads', {
         method: 'POST',
@@ -64,6 +96,51 @@ export default function App() {
       // Keep download working even if counter request fails
     } finally {
       setTimeout(() => setDownloading(false), 1000);
+    }
+  }
+
+  async function handleSubmitFeedback(e) {
+    e.preventDefault();
+    setFeedbackNotice({ type: '', text: '' });
+
+    const cleanName = name.trim();
+    const cleanMsg = message.trim();
+    if (cleanName.length < 2) {
+      setFeedbackNotice({ type: 'error', text: 'Please enter your name (at least 2 characters).' });
+      return;
+    }
+    if (cleanMsg.length < 3) {
+      setFeedbackNotice({ type: 'error', text: 'Please write your feedback message.' });
+      return;
+    }
+
+    setSubmittingFeedback(true);
+    try {
+      const res = await fetch('/api/feedbacks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: cleanName, rating, message: cleanMsg })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not submit feedback.');
+      }
+      if (data.feedback) {
+        setFeedbacks((prev) => [data.feedback, ...prev]);
+      } else {
+        fetchFeedbacks();
+      }
+      setName('');
+      setRating(5);
+      setMessage('');
+      setFeedbackNotice({ type: 'success', text: 'Thank you! Your feedback has been posted.' });
+    } catch (err) {
+      setFeedbackNotice({
+        type: 'error',
+        text: err?.message || 'Failed to submit feedback. Please try again.'
+      });
+    } finally {
+      setSubmittingFeedback(false);
     }
   }
 
@@ -99,7 +176,7 @@ export default function App() {
           </svg>
           <div>
             <div className="brand-title">MANUU WIFI</div>
-            <div className="brand-sub">Official Campus Auto-Login APK</div>
+            <div className="brand-sub">Official Campus Auto-Login App</div>
           </div>
         </div>
         <span className="version-pill">v{stats.version}</span>
@@ -169,9 +246,7 @@ export default function App() {
 
           {error && <div className="notice">{error}</div>}
           {!error && !stats.dbConnected && stats.dbError && (
-            <div className="notice">
-              Database note: {stats.dbError}
-            </div>
+            <div className="notice">Database note: {stats.dbError}</div>
           )}
         </section>
 
@@ -191,7 +266,7 @@ export default function App() {
           <article className="feature-card">
             <h3>Encrypted &amp; Offline</h3>
             <p>
-              Credentials are stored encrypted on your phone only—no external servers or tracking.
+              Credentials are stored encrypted on your device only—no external servers or tracking.
             </p>
           </article>
         </section>
@@ -203,6 +278,104 @@ export default function App() {
             <li><strong>Windows:</strong> Download <code>MANUU-WiFi-Windows.zip</code>, right-click → <strong>Extract All</strong>, run <code>MANUU-WiFi.exe</code> (if SmartScreen shows, click <strong>More info → Run anyway</strong>).</li>
             <li>Enter your MANUU Username &amp; Password once and tap <strong>Save Credential</strong>.</li>
           </ol>
+        </section>
+
+        {/* Feedback Form */}
+        <section className="feedback-form-card">
+          <h2>Share Your Feedback</h2>
+          <p className="section-sub">
+            Tell us how MANUU WiFi works in your room or suggest improvements.
+          </p>
+
+          <form onSubmit={handleSubmitFeedback} className="feedback-form">
+            <div className="form-row">
+              <div className="form-group">
+                <label htmlFor="fb-name">Your Name</label>
+                <input
+                  id="fb-name"
+                  type="text"
+                  maxLength={60}
+                  placeholder="Enter your name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Rating</label>
+                <div className="star-picker" role="group" aria-label="Rating">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      className={`star-btn ${star <= rating ? 'active' : ''}`}
+                      onClick={() => setRating(star)}
+                      aria-label={`${star} star${star > 1 ? 's' : ''}`}
+                    >
+                      ★
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="fb-message">Feedback</label>
+              <textarea
+                id="fb-message"
+                rows={3}
+                maxLength={500}
+                placeholder="Write your experience, room/building feedback, or suggestions..."
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+              />
+            </div>
+
+            {feedbackNotice.text && (
+              <div className={`feedback-alert ${feedbackNotice.type}`}>
+                {feedbackNotice.text}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="submit-feedback-btn"
+              disabled={submittingFeedback}
+            >
+              {submittingFeedback ? 'Submitting...' : 'Submit Feedback'}
+            </button>
+          </form>
+        </section>
+
+        {/* Feedbacks List Section */}
+        <section className="feedbacks-section">
+          <div className="feedbacks-header">
+            <h2>Feedbacks</h2>
+            <span className="feedback-count-pill">{feedbacks.length}</span>
+          </div>
+
+          {loadingFeedbacks ? (
+            <p className="empty-feedback">Loading feedbacks...</p>
+          ) : feedbacks.length === 0 ? (
+            <p className="empty-feedback">No feedback yet. Be the first to share your experience!</p>
+          ) : (
+            <div className="feedback-list">
+              {feedbacks.map((fb) => (
+                <article key={fb.id} className="feedback-item">
+                  <div className="feedback-item-top">
+                    <span className="feedback-author">{fb.name}</span>
+                    <span className="feedback-stars" aria-label={`${fb.rating} out of 5 stars`}>
+                      {'★'.repeat(fb.rating)}{'☆'.repeat(5 - fb.rating)}
+                    </span>
+                  </div>
+                  <p className="feedback-text">{fb.message}</p>
+                  {fb.createdAt && (
+                    <div className="feedback-date">{formatDate(fb.createdAt)}</div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
         </section>
       </main>
 
