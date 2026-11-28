@@ -431,8 +431,8 @@ object WifiAuthController {
                             forceSuggestionRefresh = true
                         ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
 
-                        // Brief wait (up to ~1.75s) for OS / Android 7-9 auto-connect to complete before falling back.
-                        for (attempt in 0 until 7) {
+                        // Wait up to ~3.5s for hardware scan + OS / Android 7-9 auto-connect to join automatically.
+                        for (attempt in 0 until 14) {
                             kotlinx.coroutines.delay(250L)
                             if (expectedGeneration != null && expectedGeneration != authGeneration) return
                             if (!WifiScannerHelper.isWifiEnabled(appContext)) {
@@ -441,7 +441,7 @@ object WifiAuthController {
                             }
                             wifiNetwork = WifiNetworkProvider.findActiveWifiNetwork(appContext)
                             if (wifiNetwork != null) break
-                            if (attempt == 3) {
+                            if (attempt == 4 || attempt == 9) {
                                 suggested = WifiScannerHelper.suggestOrConnectCampusWifiWhenDisconnected(
                                     context = appContext,
                                     triggerNewScan = false,

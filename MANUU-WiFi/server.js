@@ -12,7 +12,7 @@ const PORT = Number(process.env.PORT) || 5000;
 const MONGODB_URI = (process.env.MONGODB_URI || '').trim();
 const MONGODB_DB = (process.env.MONGODB_DB || 'manuu_wifi').trim();
 const APK_FILENAME = 'MANUU-WiFi.apk';
-const APK_VERSION = '1.2.4';
+const APK_VERSION = '1.2.5';
 const COUNTER_DOC_ID = 'manuu_wifi_apk_downloads';
 
 const app = express();

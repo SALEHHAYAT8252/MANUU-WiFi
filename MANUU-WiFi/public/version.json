@@ -1,7 +1,7 @@
 {
-  "versionCode": 16,
-  "versionName": "1.2.4",
+  "versionCode": 17,
+  "versionName": "1.2.5",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
   "windowsUrl": "https://manuuwifi.vercel.app/MANUU-WiFi-Windows.zip",
-  "notes": "Added Wi-Fi OFF button gating & Turn-On-Wi-Fi prompt, fast disconnected auto-connect (~1.75s), and quicker 5 GHz/new AP auto-switching."
+  "notes": "Removed Switch/Keep Current & Select popups and extended silent automatic high-speed Wi-Fi selection."
 }
