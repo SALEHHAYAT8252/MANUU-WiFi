@@ -50,6 +50,7 @@ class WifiKeepAliveService : Service() {
     private var wifiBroadcastReceiver: BroadcastReceiver? = null
     private var lastLinkSignature: String? = null
     private var lastBssid: String? = null
+    private var lastSsid: String? = null
     private var createdAtMs: Long = 0L
 
     @Volatile
@@ -166,7 +167,7 @@ class WifiKeepAliveService : Service() {
                 WifiAuthController.credentialsRejected = false
                 WifiAuthController.triggerAsyncCheck(
                     this@WifiKeepAliveService,
-                    delayMs = if (recoveredFromDisconnect) 250L else 300L,
+                    delayMs = if (recoveredFromDisconnect) 100L else 150L,
                     silentIfActive = !recoveredFromDisconnect
                 )
                 WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService, force = recoveredFromDisconnect)
@@ -202,8 +203,12 @@ class WifiKeepAliveService : Service() {
             override fun onLost(network: Network) {
                 lastLinkSignature = null
                 lastBssid = null
+                lastSsid = null
                 wasLostRecently = true
-                if (prefs.serviceEnabled) {
+                if (!WifiScannerHelper.isWifiEnabled(this@WifiKeepAliveService)) {
+                    disconnectedRecoveryJob?.cancel()
+                    WifiAuthController.onWifiPowerChanged(this@WifiKeepAliveService, false)
+                } else if (prefs.serviceEnabled) {
                     startDisconnectedRecoveryLoop()
                 }
             }
@@ -219,20 +224,28 @@ class WifiKeepAliveService : Service() {
     private fun startDisconnectedRecoveryLoop() {
         disconnectedRecoveryJob?.cancel()
         disconnectedRecoveryJob = serviceScope.launch {
-            // Brief grace period in case Android immediately roams to another BSSID.
-            delay(1500L)
+            // Brief grace period in case Android immediately roams to another AP.
+            delay(350L)
             if (!prefs.serviceEnabled) return@launch
+            if (!WifiScannerHelper.isWifiEnabled(this@WifiKeepAliveService)) {
+                WifiAuthController.onWifiPowerChanged(this@WifiKeepAliveService, false)
+                return@launch
+            }
             if (WifiNetworkProvider.findActiveWifiNetwork(this@WifiKeepAliveService) != null) return@launch
 
-            WifiScannerHelper.triggerWifiScanIfPermitted(this@WifiKeepAliveService, minIntervalMs = 2000L)
+            WifiScannerHelper.triggerWifiScanIfPermitted(this@WifiKeepAliveService, minIntervalMs = 500L)
             WifiAuthController.handleWifiDisconnected(this@WifiKeepAliveService)
 
-            val retryDelaysMs = longArrayOf(4000L, 6000L, 10_000L, 15_000L, 20_000L)
+            val retryDelaysMs = longArrayOf(1200L, 2000L, 3000L, 5000L, 8000L)
             for (waitMs in retryDelaysMs) {
                 delay(waitMs)
                 if (!isActive || !prefs.serviceEnabled) return@launch
+                if (!WifiScannerHelper.isWifiEnabled(this@WifiKeepAliveService)) {
+                    WifiAuthController.onWifiPowerChanged(this@WifiKeepAliveService, false)
+                    return@launch
+                }
                 if (WifiNetworkProvider.findActiveWifiNetwork(this@WifiKeepAliveService) != null) return@launch
-                WifiScannerHelper.triggerWifiScanIfPermitted(this@WifiKeepAliveService, minIntervalMs = 3500L)
+                WifiScannerHelper.triggerWifiScanIfPermitted(this@WifiKeepAliveService, minIntervalMs = 1000L)
                 WifiAuthController.onDisconnectedScanAvailable(this@WifiKeepAliveService)
             }
         }
@@ -241,12 +254,33 @@ class WifiKeepAliveService : Service() {
     private fun registerWifiBroadcastReceiver() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (!prefs.serviceEnabled) return
                 when (intent?.action) {
+                    WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                        val state = intent.getIntExtra(
+                            WifiManager.EXTRA_WIFI_STATE,
+                            WifiManager.WIFI_STATE_UNKNOWN
+                        )
+                        when (state) {
+                            WifiManager.WIFI_STATE_DISABLED -> {
+                                disconnectedRecoveryJob?.cancel()
+                                WifiAuthController.onWifiPowerChanged(this@WifiKeepAliveService, false)
+                            }
+                            WifiManager.WIFI_STATE_ENABLED -> {
+                                WifiAuthController.onWifiPowerChanged(this@WifiKeepAliveService, true)
+                                if (prefs.serviceEnabled &&
+                                    WifiNetworkProvider.findActiveWifiNetwork(this@WifiKeepAliveService) == null
+                                ) {
+                                    startDisconnectedRecoveryLoop()
+                                }
+                            }
+                        }
+                    }
                     WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
+                        if (!prefs.serviceEnabled) return
                         checkForBssidRoam()
                     }
                     WifiManager.SCAN_RESULTS_AVAILABLE_ACTION -> {
+                        if (!prefs.serviceEnabled) return
                         if (WifiNetworkProvider.findActiveWifiNetwork(this@WifiKeepAliveService) == null) {
                             serviceScope.launch {
                                 WifiAuthController.onDisconnectedScanAvailable(this@WifiKeepAliveService)
@@ -256,6 +290,7 @@ class WifiKeepAliveService : Service() {
                         }
                     }
                     WifiManager.RSSI_CHANGED_ACTION -> {
+                        if (!prefs.serviceEnabled) return
                         WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
                     }
                 }
@@ -263,6 +298,7 @@ class WifiKeepAliveService : Service() {
         }
         wifiBroadcastReceiver = receiver
         val filter = IntentFilter().apply {
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
             addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
             addAction(WifiManager.RSSI_CHANGED_ACTION)
@@ -278,14 +314,28 @@ class WifiKeepAliveService : Service() {
     }
 
     private fun checkForBssidRoam() {
-        val currentBssid = WifiScannerHelper.getCurrentWifiStatus(this)?.bssid.orEmpty()
+        val status = WifiScannerHelper.getCurrentWifiStatus(this) ?: return
+        val currentBssid = status.bssid
+        val currentSsid = status.ssid
+        val bssidChanged = currentBssid.isNotBlank() &&
+            currentBssid != "02:00:00:00:00:00" &&
+            lastBssid != null &&
+            currentBssid != lastBssid
+        val ssidChanged = currentSsid.isNotBlank() &&
+            lastSsid != null &&
+            currentSsid != lastSsid
+
         if (currentBssid.isNotBlank() && currentBssid != "02:00:00:00:00:00") {
-            val changed = lastBssid != null && currentBssid != lastBssid
             lastBssid = currentBssid
-            if (changed && !WifiAuthController.credentialsRejected) {
-                // AP / room changed even if IP stayed the same — verify & re-authenticate immediately.
-                WifiAuthController.triggerAsyncCheck(this, delayMs = 600L)
-            }
+        }
+        if (currentSsid.isNotBlank()) {
+            lastSsid = currentSsid
+        }
+        if (bssidChanged || ssidChanged) {
+            // New AP / room / SSID — verify & re-authenticate portal immediately.
+            WifiAuthController.credentialsRejected = false
+            WifiAuthController.triggerAsyncCheck(this, delayMs = 150L, silentIfActive = false)
+            WifiAuthController.evaluateWifiHealthAsync(this, force = true)
         }
     }
 

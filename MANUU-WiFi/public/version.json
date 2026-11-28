@@ -1,7 +1,7 @@
 {
-  "versionCode": 15,
-  "versionName": "1.2.3",
+  "versionCode": 16,
+  "versionName": "1.2.4",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
   "windowsUrl": "https://manuuwifi.vercel.app/MANUU-WiFi-Windows.zip",
-  "notes": "Upgraded low-signal high-speed Wi-Fi auto-switch, 5 GHz BSSID preference, and foreground switch prompt on Android 10+."
+  "notes": "Added Wi-Fi OFF button gating & Turn-On-Wi-Fi prompt, fast disconnected auto-connect (~1.75s), and quicker 5 GHz/new AP auto-switching."
 }

@@ -34,7 +34,8 @@ object WifiAuthController {
         val wifiSignalText: String = "Checking Wi-Fi...",
         val isLowSignal: Boolean = false,
         val strongerSuggestion: WifiScannerHelper.ScannedWifiNetwork? = null,
-        val needsWifiSelection: Boolean = false
+        val needsWifiSelection: Boolean = false,
+        val isWifiEnabled: Boolean = true
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -66,16 +67,58 @@ object WifiAuthController {
         if (cleanStatus != prefs.lastStatus) {
             prefs.lastStatus = cleanStatus
         }
+        val wifiEnabled = WifiScannerHelper.isWifiEnabled(context)
         val signalInfo = buildSignalSummary(context)
         _uiState.value = UiState(
-            state = prefs.lastStatusState,
-            statusText = cleanStatus,
+            state = if (!wifiEnabled) SecurePrefs.STATE_IDLE else prefs.lastStatusState,
+            statusText = if (!wifiEnabled) "Turn on Wi-Fi first" else cleanStatus,
             serviceEnabled = prefs.serviceEnabled,
-            expiresAtMs = prefs.sessionExpiresAtTimestamp,
-            wifiSignalText = signalInfo.first,
-            isLowSignal = signalInfo.second,
-            strongerSuggestion = _uiState.value.strongerSuggestion
+            expiresAtMs = if (!wifiEnabled) 0L else prefs.sessionExpiresAtTimestamp,
+            wifiSignalText = if (!wifiEnabled) "Wi-Fi is OFF — turn on Wi-Fi first" else signalInfo.first,
+            isLowSignal = if (!wifiEnabled) true else signalInfo.second,
+            strongerSuggestion = if (!wifiEnabled) null else _uiState.value.strongerSuggestion,
+            isWifiEnabled = wifiEnabled
         )
+    }
+
+    fun onWifiPowerChanged(context: Context, enabled: Boolean) {
+        val appContext = context.applicationContext
+        val prefs = SecurePrefs(appContext)
+        if (!enabled) {
+            activeClient?.cancelPendingRequests()
+            activeCheckJob?.cancel()
+            activeCheckJob = null
+            _uiState.update { cur ->
+                cur.copy(
+                    state = SecurePrefs.STATE_IDLE,
+                    statusText = "Turn on Wi-Fi first",
+                    expiresAtMs = 0L,
+                    wifiSignalText = "Wi-Fi is OFF — turn on Wi-Fi first",
+                    isLowSignal = true,
+                    strongerSuggestion = null,
+                    needsWifiSelection = false,
+                    isWifiEnabled = false
+                )
+            }
+            return
+        }
+
+        _uiState.update { cur ->
+            cur.copy(
+                state = if (prefs.serviceEnabled) SecurePrefs.STATE_WORKING else SecurePrefs.STATE_IDLE,
+                statusText = if (prefs.serviceEnabled) "Scanning high-speed Wi-Fi..." else "Stopped",
+                wifiSignalText = "Scanning high-speed Wi-Fi...",
+                isLowSignal = false,
+                needsWifiSelection = false,
+                isWifiEnabled = true
+            )
+        }
+        WifiScannerHelper.triggerWifiScanIfPermitted(appContext, minIntervalMs = 400L)
+        evaluateWifiHealthAsync(appContext, force = true)
+        if (prefs.serviceEnabled && prefs.hasCredentials()) {
+            scheduleBackgroundKeepers(appContext)
+            triggerAsyncCheck(appContext, delayMs = 200L, silentIfActive = false)
+        }
     }
 
     fun startOrLogin(context: Context) {
@@ -209,6 +252,10 @@ object WifiAuthController {
     fun handleWifiDisconnected(context: Context) {
         val appContext = context.applicationContext
         val prefs = SecurePrefs(appContext)
+        if (!WifiScannerHelper.isWifiEnabled(appContext)) {
+            onWifiPowerChanged(appContext, false)
+            return
+        }
         if (!prefs.serviceEnabled) return
 
         val knownSsids = prefs.getKnownCampusSsids()
@@ -237,6 +284,10 @@ object WifiAuthController {
     fun onDisconnectedScanAvailable(context: Context) {
         val appContext = context.applicationContext
         val prefs = SecurePrefs(appContext)
+        if (!WifiScannerHelper.isWifiEnabled(appContext)) {
+            onWifiPowerChanged(appContext, false)
+            return
+        }
         if (!prefs.serviceEnabled) return
         if (WifiNetworkProvider.findActiveWifiNetwork(appContext) != null) return
 
@@ -263,9 +314,15 @@ object WifiAuthController {
 
     fun evaluateWifiHealthAsync(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
+        if (!WifiScannerHelper.isWifiEnabled(appContext)) {
+            onWifiPowerChanged(appContext, false)
+            return
+        }
         val quickCurrent = WifiScannerHelper.getCurrentWifiStatus(appContext)
-        val minIntervalMs = if (quickCurrent != null && (quickCurrent.isLowSignal || quickCurrent.frequencyMhz < 4900)) {
-            6_000L
+        val minIntervalMs = if (quickCurrent != null &&
+            (quickCurrent.isLowSignal || quickCurrent.frequencyMhz < 4900 || quickCurrent.linkSpeedMbps in 1..45)
+        ) {
+            4_000L
         } else {
             15_000L
         }
@@ -276,12 +333,16 @@ object WifiAuthController {
         scope.launch {
             try {
                 val prefs = SecurePrefs(appContext)
+                if (!WifiScannerHelper.isWifiEnabled(appContext)) {
+                    onWifiPowerChanged(appContext, false)
+                    return@launch
+                }
                 val knownSsids = prefs.getKnownCampusSsids()
                 val current = WifiScannerHelper.getCurrentWifiStatus(appContext)
                 var stronger: WifiScannerHelper.ScannedWifiNetwork? = null
 
                 if (current == null && WifiScannerHelper.hasLocationPermission(appContext)) {
-                    // Disconnected: proactively suggest strongest campus/open Wi-Fi.
+                    // Disconnected: proactively suggest/connect highest-speed campus/open Wi-Fi.
                     stronger = WifiScannerHelper.suggestOrConnectCampusWifiWhenDisconnected(
                         context = appContext,
                         triggerNewScan = true,
@@ -289,12 +350,16 @@ object WifiAuthController {
                     ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
                 }
 
-                val onCampusWifi = current != null && prefs.isKnownOrManuuSsid(current.ssid)
+                val isOpenCurrent = current != null && WifiScannerHelper.hasLocationPermission(appContext) &&
+                    WifiScannerHelper.isCurrentNetworkOpen(appContext, current.ssid)
+                val onCampusWifi = current != null && (prefs.isKnownOrManuuSsid(current.ssid) || isOpenCurrent)
+
                 if (onCampusWifi && WifiScannerHelper.hasLocationPermission(appContext)) {
-                    if (current!!.isLowSignal || current.frequencyMhz < 4900) {
+                    if (current!!.isLowSignal || current.frequencyMhz < 4900 || current.linkSpeedMbps in 1..45) {
                         stronger = WifiScannerHelper.findStrongerAlternative(
-                            appContext,
-                            current
+                            context = appContext,
+                            current = current,
+                            allowOpenCurrent = isOpenCurrent
                         ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
                         if (stronger != null) {
                             WifiScannerHelper.requestSwitchToNetwork(
@@ -326,7 +391,8 @@ object WifiAuthController {
                     cur.copy(
                         wifiSignalText = signalInfo.first,
                         isLowSignal = onCampusWifi && signalInfo.second,
-                        strongerSuggestion = stronger
+                        strongerSuggestion = stronger,
+                        isWifiEnabled = true
                     )
                 }
             } catch (_: Throwable) {
@@ -347,32 +413,61 @@ object WifiAuthController {
                 val prefs = SecurePrefs(appContext)
                 if (!prefs.serviceEnabled || !prefs.hasCredentials()) return
 
-                val wifiNetwork = WifiNetworkProvider.findActiveWifiNetwork(appContext)
+                if (!WifiScannerHelper.isWifiEnabled(appContext)) {
+                    onWifiPowerChanged(appContext, false)
+                    return
+                }
+
+                var wifiNetwork = WifiNetworkProvider.findActiveWifiNetwork(appContext)
                 if (wifiNetwork == null) {
-                    val suggested = if (WifiScannerHelper.hasLocationPermission(appContext)) {
-                        WifiScannerHelper.suggestOrConnectCampusWifiWhenDisconnected(
+                    val hasLoc = WifiScannerHelper.hasLocationPermission(appContext)
+                    var suggested: WifiScannerHelper.ScannedWifiNetwork? = null
+                    if (hasLoc) {
+                        publish(appContext, SecurePrefs.STATE_WORKING, "Connecting to fast Wi-Fi...", true, 0L)
+                        suggested = WifiScannerHelper.suggestOrConnectCampusWifiWhenDisconnected(
                             context = appContext,
                             triggerNewScan = true,
                             fallbackKnownSsids = prefs.getKnownCampusSsids(),
                             forceSuggestionRefresh = true
                         ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
-                    } else {
-                        null
+
+                        // Brief wait (up to ~1.75s) for OS / Android 7-9 auto-connect to complete before falling back.
+                        for (attempt in 0 until 7) {
+                            kotlinx.coroutines.delay(250L)
+                            if (expectedGeneration != null && expectedGeneration != authGeneration) return
+                            if (!WifiScannerHelper.isWifiEnabled(appContext)) {
+                                onWifiPowerChanged(appContext, false)
+                                return
+                            }
+                            wifiNetwork = WifiNetworkProvider.findActiveWifiNetwork(appContext)
+                            if (wifiNetwork != null) break
+                            if (attempt == 3) {
+                                suggested = WifiScannerHelper.suggestOrConnectCampusWifiWhenDisconnected(
+                                    context = appContext,
+                                    triggerNewScan = false,
+                                    fallbackKnownSsids = prefs.getKnownCampusSsids(),
+                                    forceSuggestionRefresh = false
+                                ) { ssid -> prefs.isKnownOrManuuSsid(ssid) } ?: suggested
+                            }
+                        }
                     }
-                    val msg = if (suggested != null) {
-                        "Connect to ${suggested.ssid} (${suggested.bandLabel}) in Wi-Fi settings."
-                    } else {
-                        "Not connected to Wi-Fi. Select MANUU Wi-Fi."
+
+                    if (wifiNetwork == null) {
+                        val msg = if (suggested != null) {
+                            "Connect to ${suggested.ssid} (${suggested.bandLabel}) in Wi-Fi settings."
+                        } else {
+                            "Not connected to Wi-Fi. Select MANUU Wi-Fi."
+                        }
+                        publish(
+                            appContext,
+                            SecurePrefs.STATE_ERROR,
+                            msg,
+                            true,
+                            0L,
+                            needsWifiSelection = true
+                        )
+                        return
                     }
-                    publish(
-                        appContext,
-                        SecurePrefs.STATE_ERROR,
-                        msg,
-                        true,
-                        0L,
-                        needsWifiSelection = true
-                    )
-                    return
                 }
 
                 if (!silentIfActive || _uiState.value.state != SecurePrefs.STATE_ACTIVE) {
@@ -512,16 +607,18 @@ object WifiAuthController {
         prefs.serviceEnabled = serviceEnabled
         prefs.sessionExpiresAtTimestamp = expiresAtMs
 
+        val wifiEnabled = WifiScannerHelper.isWifiEnabled(context)
         val signalInfo = buildSignalSummary(context, _uiState.value.strongerSuggestion)
         _uiState.value = UiState(
             state = state,
             statusText = statusText,
             serviceEnabled = serviceEnabled,
             expiresAtMs = expiresAtMs,
-            wifiSignalText = signalInfo.first,
-            isLowSignal = signalInfo.second,
+            wifiSignalText = if (!wifiEnabled) "Wi-Fi is OFF — turn on Wi-Fi first" else signalInfo.first,
+            isLowSignal = if (!wifiEnabled) true else signalInfo.second,
             strongerSuggestion = _uiState.value.strongerSuggestion,
-            needsWifiSelection = needsWifiSelection
+            needsWifiSelection = needsWifiSelection,
+            isWifiEnabled = wifiEnabled
         )
     }
 }

@@ -83,9 +83,44 @@ object WifiScannerHelper {
                 else -> "Low"
             }
 
-        /** Higher score = stronger signal + preference for 5 GHz / 6 GHz high-frequency band. */
+        /** Higher score = stronger signal + strong preference for 5 GHz / 6 GHz high-speed bands. */
         val score: Int
-            get() = rssi + if (frequencyMhz >= 4900) 12 else 0
+            get() = rssi + when {
+                frequencyMhz >= 5925 -> 20
+                frequencyMhz >= 4900 -> 15
+                else -> 0
+            }
+    }
+
+    fun isWifiEnabled(context: Context): Boolean {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            ?: return false
+        return try {
+            wm.isWifiEnabled
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun enableWifiOrOpenSettings(context: Context): Boolean {
+        val appContext = context.applicationContext
+        val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && wm != null) {
+            try {
+                if (!wm.isWifiEnabled && wm.setWifiEnabled(true)) {
+                    return true
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        openSystemWifiPicker(context)
+        return false
+    }
+
+    fun isCurrentNetworkOpen(context: Context, ssid: String): Boolean {
+        val results = scanAvailableNetworks(context, triggerNewScan = false)
+        return results.firstOrNull { it.ssid.equals(ssid, ignoreCase = true) }?.isOpenNetwork == true
     }
 
     fun hasLocationPermission(context: Context): Boolean {
@@ -176,22 +211,25 @@ object WifiScannerHelper {
     fun findStrongerAlternative(
         context: Context,
         current: CurrentWifiStatus,
+        allowOpenCurrent: Boolean = false,
         isCampusSsid: (String) -> Boolean
     ): ScannedWifiNetwork? {
-        if (!isCampusSsid(current.ssid)) return null
+        if (!isCampusSsid(current.ssid) && !allowOpenCurrent) return null
         val scanned = scanAvailableNetworks(context, triggerNewScan = true)
         if (scanned.isEmpty()) return null
 
+        val currentIsSlowSpeed = current.linkSpeedMbps in 1..45
         val candidates = scanned.filter { candidate ->
             val eligibleNetwork = isCampusSsid(candidate.ssid) || candidate.isOpenNetwork
             val differentTarget = candidate.ssid != current.ssid ||
                 (!candidate.bssid.equals(current.bssid, ignoreCase = true) &&
                     candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900)
-            val muchStronger = candidate.rssi >= -70 && (
-                candidate.score >= (current.rssi + 8) ||
-                    (candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900 && candidate.rssi >= -72)
+            val clearlyFaster = candidate.rssi >= -72 && (
+                candidate.score >= (current.rssi + 6) ||
+                    (candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900) ||
+                    (currentIsSlowSpeed && candidate.rssi >= -68)
                 )
-            eligibleNetwork && differentTarget && muchStronger
+            eligibleNetwork && differentTarget && clearlyFaster
         }
 
         return candidates
@@ -204,7 +242,7 @@ object WifiScannerHelper {
 
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
-    fun triggerWifiScanIfPermitted(context: Context, minIntervalMs: Long = 4000L): Boolean {
+    fun triggerWifiScanIfPermitted(context: Context, minIntervalMs: Long = 500L): Boolean {
         val appContext = context.applicationContext
         if (!hasLocationPermission(appContext)) return false
         val now = System.currentTimeMillis()
@@ -236,6 +274,11 @@ object WifiScannerHelper {
             .sortedByDescending { it.score }
             .forEach { prioritizedSsids.add(it.ssid) }
 
+        scanned
+            .filter { !isCampusSsid(it.ssid) && it.isOpenNetwork }
+            .sortedByDescending { it.score }
+            .forEach { prioritizedSsids.add(it.ssid) }
+
         for (known in fallbackKnownSsids) {
             val clean = known.trim()
             if (clean.isNotBlank() && isCampusSsid(clean)) {
@@ -243,7 +286,7 @@ object WifiScannerHelper {
             }
         }
 
-        val capped = prioritizedSsids.take(8)
+        val capped = prioritizedSsids.take(10)
         if (capped.isEmpty()) return
 
         val key = capped.joinToString("|")
@@ -251,11 +294,14 @@ object WifiScannerHelper {
 
         try {
             val suggestions = capped.mapIndexed { idx, ssid ->
-                WifiNetworkSuggestion.Builder()
+                val builder = WifiNetworkSuggestion.Builder()
                     .setSsid(ssid)
-                    .setPriority((100 - idx * 10).coerceAtLeast(10))
+                    .setPriority((100 - idx * 8).coerceAtLeast(10))
                     .setIsAppInteractionRequired(false)
-                    .build()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    builder.setIsInitialAutojoinEnabled(true)
+                }
+                builder.build()
             }
             wm.removeNetworkSuggestions(emptyList())
             val status = wm.addNetworkSuggestions(suggestions)
@@ -356,7 +402,11 @@ object WifiScannerHelper {
                 if (existing != null) {
                     wm.disconnect()
                     val ok = wm.enableNetwork(existing.networkId, true)
-                    wm.reconnect()
+                    if (target.ssid == currentSsid) {
+                        wm.reassociate()
+                    } else {
+                        wm.reconnect()
+                    }
                     ok
                 } else if (target.isOpenNetwork) {
                     val cfg = WifiConfiguration().apply {

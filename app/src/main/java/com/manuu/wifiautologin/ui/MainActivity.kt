@@ -2,11 +2,14 @@ package com.manuu.wifiautologin.ui
 
 import android.Manifest
 import android.animation.ValueAnimator
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -43,6 +46,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingForceReconnect: Boolean = false
 
     private val uiHandler = Handler(Looper.getMainLooper())
+    private var wifiStateReceiver: BroadcastReceiver? = null
     private val countdownRunnable = object : Runnable {
         override fun run() {
             renderCountdown(WifiAuthController.uiState.value)
@@ -233,16 +237,71 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         clearInputFocusOnly()
+        registerWifiPowerReceiver()
+        WifiAuthController.onWifiPowerChanged(this, WifiScannerHelper.isWifiEnabled(this))
         uiHandler.post(countdownRunnable)
-        WifiAuthController.evaluateWifiHealthAsync(this)
         checkForUpdatesIfOnline()
     }
 
     override fun onStop() {
         super.onStop()
+        unregisterWifiPowerReceiver()
         clearFieldFocusAndHideKeyboard()
         paddingAnimator?.cancel()
         uiHandler.removeCallbacks(countdownRunnable)
+    }
+
+    private fun registerWifiPowerReceiver() {
+        if (wifiStateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == WifiManager.WIFI_STATE_CHANGED_ACTION) {
+                    val state = intent.getIntExtra(
+                        WifiManager.EXTRA_WIFI_STATE,
+                        WifiManager.WIFI_STATE_UNKNOWN
+                    )
+                    when (state) {
+                        WifiManager.WIFI_STATE_DISABLED ->
+                            WifiAuthController.onWifiPowerChanged(this@MainActivity, false)
+                        WifiManager.WIFI_STATE_ENABLED ->
+                            WifiAuthController.onWifiPowerChanged(this@MainActivity, true)
+                    }
+                }
+            }
+        }
+        wifiStateReceiver = receiver
+        val filter = IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun unregisterWifiPowerReceiver() {
+        wifiStateReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Throwable) {
+            }
+        }
+        wifiStateReceiver = null
+    }
+
+    private fun ensureWifiOnBeforeAction(): Boolean {
+        if (WifiScannerHelper.isWifiEnabled(this)) return true
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Please Turn On Wi-Fi")
+            .setMessage("Your device Wi-Fi is currently OFF. Please turn on Wi-Fi first so all buttons can connect automatically.")
+            .setPositiveButton("Turn On Wi-Fi") { _, _ ->
+                WifiScannerHelper.enableWifiOrOpenSettings(this)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+        return false
     }
 
     private fun populateSavedInputs() {
@@ -281,6 +340,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnSelectWifi.setOnClickListener {
+            if (!ensureWifiOnBeforeAction()) return@setOnClickListener
             if (!WifiScannerHelper.hasLocationPermission(this)) {
                 locationPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
             } else {
@@ -290,6 +350,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnSaveCredential.setOnClickListener {
             clearFieldFocusAndHideKeyboard()
+            if (!ensureWifiOnBeforeAction()) return@setOnClickListener
             val newUser = binding.etUsername.text?.toString()?.trim().orEmpty()
             val newPass = binding.etPassword.text?.toString().orEmpty()
             if (newUser.isEmpty() || newPass.isEmpty()) {
@@ -323,6 +384,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnLoginNow.setOnClickListener {
+            if (!ensureWifiOnBeforeAction()) return@setOnClickListener
             val currentState = WifiAuthController.uiState.value.state
             if (currentState == SecurePrefs.STATE_ACTIVE || currentState == SecurePrefs.STATE_WORKING) {
                 return@setOnClickListener
@@ -341,6 +403,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnStopService.setOnClickListener {
+            if (!ensureWifiOnBeforeAction()) return@setOnClickListener
             val currentState = WifiAuthController.uiState.value.state
             if (!prefs.serviceEnabled && currentState == SecurePrefs.STATE_IDLE) {
                 return@setOnClickListener
@@ -553,6 +616,47 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderState(ui: WifiAuthController.UiState) {
+        if (!ui.isWifiEnabled) {
+            pendingWifiSelectionPrompt = false
+            promptedSwitchTargetKey = null
+
+            binding.tvStateBadge.text = "WIFI OFF"
+            binding.tvStateBadge.backgroundTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(this, R.color.brand_amber_soft))
+            binding.tvStateBadge.setTextColor(ContextCompat.getColor(this, R.color.brand_amber))
+
+            binding.tvStatusDetail.text = "Please turn on Wi-Fi first"
+            binding.tvStatusDetail.visibility = View.VISIBLE
+
+            binding.tvWifiSignal.text = "Wi-Fi is OFF — turn on Wi-Fi first"
+            binding.tvWifiSignal.setTextColor(ContextCompat.getColor(this, R.color.brand_red))
+            binding.btnSelectWifi.text = getString(R.string.btn_select_wifi)
+
+            binding.btnLoginNow.isEnabled = true
+            binding.btnLoginNow.alpha = 0.45f
+            binding.btnStopService.isEnabled = true
+            binding.btnStopService.alpha = 0.45f
+            binding.btnSaveCredential.isEnabled = true
+            binding.btnSaveCredential.alpha = 0.45f
+            binding.btnSelectWifi.isEnabled = true
+            binding.btnSelectWifi.alpha = 0.45f
+
+            binding.progressConnecting.visibility = View.GONE
+            binding.circleStatusBg.setBackgroundResource(R.drawable.bg_circle_idle)
+            binding.ivCircleIcon.setImageResource(R.drawable.ic_wifi_center)
+            binding.ivCircleIcon.imageTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(this, R.color.text_secondary))
+            binding.tvCircleLabel.text = "Wi-Fi is OFF"
+            binding.tvCircleLabel.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            binding.tvCountdown.text = "Wi-Fi Off"
+            return
+        }
+
+        binding.btnSaveCredential.isEnabled = true
+        binding.btnSaveCredential.alpha = 1.0f
+        binding.btnSelectWifi.isEnabled = true
+        binding.btnSelectWifi.alpha = 1.0f
+
         val cleanStatus = ui.statusText.ifBlank { "Stopped" }
         val showDetailInTopCard = ui.state == SecurePrefs.STATE_ERROR ||
             (ui.state == SecurePrefs.STATE_WORKING && cleanStatus != "Connecting...")

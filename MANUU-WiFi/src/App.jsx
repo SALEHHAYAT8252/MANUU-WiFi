@@ -21,8 +21,8 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.2.3',
-    versionCode: 15,
+    version: '1.2.4',
+    versionCode: 16,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +30,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Upgraded low-signal high-speed Wi-Fi auto-switch, 5 GHz BSSID preference, and foreground switch prompt on Android 10+.'
+    'Added Wi-Fi OFF button gating & Turn-On-Wi-Fi prompt, fast disconnected auto-connect (~1.75s), and quicker 5 GHz/new AP auto-switching.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
