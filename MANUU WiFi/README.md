@@ -1,26 +1,22 @@
 # MANUU WiFi — React Download Portal
 
-Single-page React + Express + MongoDB Atlas web app to distribute `MANUU-WiFi.apk` and track total downloads across all users.
+Single-page React + MongoDB Atlas web app to distribute `MANUU-WiFi.apk` and track total downloads across all users.
 
-## Setup
+## Deploy on Vercel (Recommended)
 
-1. Put your MongoDB Atlas connection string in `.env`:
-   ```env
-   MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>/manuu_wifi?retryWrites=true&w=majority
-   MONGODB_DB=manuu_wifi
-   PORT=5000
-   ```
-2. Install dependencies:
-   ```powershell
-   npm install
-   ```
-3. Run in development (Vite + Express API):
-   ```powershell
-   npm run dev
-   ```
-4. Build and run production server:
-   ```powershell
-   npm run build
-   npm start
-   ```
-   Open `http://localhost:5000`.
+1. Import `https://github.com/SALEHHAYAT8252/MANUU-WiFi` in **Vercel**.
+2. Set **Root Directory** to `MANUU WiFi` (Framework Preset: **Vite**).
+3. Add **Environment Variables** in Vercel:
+   - `MONGODB_URI` = your MongoDB Atlas connection string
+   - `MONGODB_DB` = `manuu_wifi`
+4. Click **Deploy**.
+   - Vercel serves `public/MANUU-WiFi.apk` directly from its CDN (`/MANUU-WiFi.apk`) and runs `/api/downloads` and `/api/download` via `api/` serverless functions.
+
+## Run Locally
+
+```powershell
+npm install
+npm run build
+npm start
+```
+Open `http://localhost:5000`.
