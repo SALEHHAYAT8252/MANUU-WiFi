@@ -1,6 +1,6 @@
 {
-  "versionCode": 30,
-  "versionName": "1.3.8",
+  "versionCode": 31,
+  "versionName": "1.3.9",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
-  "notes": "Rebranded app & site to ManuuNet so the full name displays cleanly on Android home screens without truncation."
+  "notes": "Updated Select Wi-Fi dialog with 5dp outer card corner radius and extra right clearance before the scrollbar."
 }

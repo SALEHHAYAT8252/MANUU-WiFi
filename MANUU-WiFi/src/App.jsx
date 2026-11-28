@@ -67,8 +67,8 @@ const HOW_TO_USE_CARDS = [
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.3.8',
-    versionCode: 30,
+    version: '1.3.9',
+    versionCode: 31,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -76,7 +76,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Rebranded app & site to ManuuNet so the full name displays cleanly on Android home screens without truncation.'
+    'Updated Select Wi-Fi dialog with 5dp outer card corner radius and extra right clearance before the scrollbar.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');

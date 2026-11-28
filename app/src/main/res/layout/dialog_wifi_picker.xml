@@ -3,14 +3,16 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingHorizontal="18dp"
+    android:paddingStart="10dp"
     android:paddingTop="8dp"
+    android:paddingEnd="6dp"
     android:paddingBottom="4dp">
 
     <TextView
         android:id="@+id/tvPickerSubtitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginEnd="8dp"
         android:layout_marginBottom="10dp"
         android:text="Tap a Wi-Fi card below to switch or connect"
         android:textColor="@color/text_secondary"
@@ -20,12 +22,14 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:fadeScrollbars="false"
-        android:overScrollMode="ifContentScrolls">
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbarStyle="outsideOverlay">
 
         <LinearLayout
             android:id="@+id/wifiCardsContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical" />
+            android:orientation="vertical"
+            android:paddingEnd="14dp" />
     </ScrollView>
 </LinearLayout>
