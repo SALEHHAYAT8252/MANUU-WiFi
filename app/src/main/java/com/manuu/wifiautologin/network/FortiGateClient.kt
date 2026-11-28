@@ -40,7 +40,10 @@ class FortiGateClient(
 
         data class InvalidCredentials(val reason: String) : AuthOutcome()
 
-        data class Error(val reason: String) : AuthOutcome()
+        data class Error(
+            val reason: String,
+            val keepAliveUrl: String? = null
+        ) : AuthOutcome()
     }
 
     private val client: OkHttpClient by lazy {
@@ -333,7 +336,8 @@ class FortiGateClient(
     private fun isInternetReachableFast(): Boolean {
         val urls = listOf(
             "http://connectivitycheck.gstatic.com/generate_204",
-            "http://detectportal.firefox.com/success.txt"
+            "http://detectportal.firefox.com/success.txt",
+            "http://msftconnecttest.com/connecttest.txt"
         )
         for (url in urls) {
             try {
@@ -344,9 +348,16 @@ class FortiGateClient(
                     .build()
                 client.newCall(request).execute().use { resp ->
                     if (resp.code == 204) return true
-                    if (url.contains("detectportal") && resp.code in 200..299) {
+                    if (resp.code in 200..299) {
                         val txt = resp.body?.string()?.trim().orEmpty()
-                        if (txt.equals("success", ignoreCase = true)) return true
+                        if (url.contains("detectportal") && txt.equals("success", ignoreCase = true)) {
+                            return true
+                        }
+                        if (url.contains("msftconnecttest") &&
+                            txt.contains("Microsoft Connect Test", ignoreCase = true)
+                        ) {
+                            return true
+                        }
                     }
                 }
             } catch (_: Throwable) {
@@ -357,16 +368,51 @@ class FortiGateClient(
 
     private fun waitForRealInternet(): Boolean {
         if (isInternetReachableFast()) return true
-        try {
-            Thread.sleep(450L)
-        } catch (_: InterruptedException) {
+        val delays = longArrayOf(350L, 650L, 1000L)
+        for (waitMs in delays) {
+            try {
+                Thread.sleep(waitMs)
+            } catch (_: InterruptedException) {
+                return false
+            }
+            if (isInternetReachableFast()) return true
         }
-        if (isInternetReachableFast()) return true
+        return false
+    }
+
+    private fun touchUrlSilently(url: String) {
+        val parsed = url.toHttpUrlOrNull() ?: return
         try {
-            Thread.sleep(750L)
-        } catch (_: InterruptedException) {
+            val request = Request.Builder()
+                .url(parsed)
+                .header("Cache-Control", "no-cache")
+                .get()
+                .build()
+            client.newCall(request).execute().close()
+        } catch (_: Throwable) {
         }
-        return isInternetReachableFast()
+    }
+
+    /** Follows the FortiGate keepalive redirect to finalize firewall activation, then verifies internet. */
+    private fun finalizeKeepAliveSession(
+        keepAliveUrl: String,
+        logoutUrl: String? = keepAliveUrl.replace("/keepalive?", "/logout?"),
+        remainingSeconds: Long = THREE_HOURS_SECONDS
+    ): AuthOutcome {
+        touchUrlSilently(keepAliveUrl)
+        if (waitForRealInternet()) {
+            return AuthOutcome.Authenticated(
+                keepAliveUrl = keepAliveUrl,
+                logoutUrl = logoutUrl,
+                magicToken = extractMagicFromUrl(keepAliveUrl),
+                remainingSeconds = remainingSeconds,
+                detail = "Connected"
+            )
+        }
+        return AuthOutcome.Error(
+            "Portal logged in, but router has no internet yet. Retrying...",
+            keepAliveUrl = keepAliveUrl
+        )
     }
 
     fun performLoginAtUrl(loginUrl: String, username: String, password: String): AuthOutcome {
@@ -384,16 +430,7 @@ class FortiGateClient(
                 val location = response.header("Location")
                 if (location != null && location.contains("keepalive", ignoreCase = true)) {
                     val keepAlive = resolveUrl(loginUrl, location)
-                    if (waitForRealInternet()) {
-                        return AuthOutcome.Authenticated(
-                            keepAliveUrl = keepAlive,
-                            logoutUrl = keepAlive.replace("/keepalive?", "/logout?"),
-                            magicToken = extractMagicFromUrl(keepAlive),
-                            remainingSeconds = THREE_HOURS_SECONDS,
-                            detail = "Connected"
-                        )
-                    }
-                    return AuthOutcome.Error("Portal responded, but Wi-Fi has no internet yet. Retrying...")
+                    return finalizeKeepAliveSession(keepAlive)
                 }
                 response.body?.string().orEmpty()
             }
@@ -427,16 +464,7 @@ class FortiGateClient(
                 if (location != null) {
                     val resolvedLocation = resolveUrl(parsedForm.actionUrl, location)
                     if (resolvedLocation.contains("keepalive", ignoreCase = true)) {
-                        if (waitForRealInternet()) {
-                            return AuthOutcome.Authenticated(
-                                keepAliveUrl = resolvedLocation,
-                                logoutUrl = resolvedLocation.replace("/keepalive?", "/logout?"),
-                                magicToken = extractMagicFromUrl(resolvedLocation),
-                                remainingSeconds = THREE_HOURS_SECONDS,
-                                detail = "Connected"
-                            )
-                        }
-                        return AuthOutcome.Error("Portal logged in, but Wi-Fi has no internet yet. Retrying...")
+                        return finalizeKeepAliveSession(resolvedLocation)
                     }
                     if (resolvedLocation.contains("fgtauth", ignoreCase = true)) {
                         return AuthOutcome.InvalidCredentials("Invalid username or password.")
@@ -452,18 +480,13 @@ class FortiGateClient(
                         ?.takeIf { it.contains("keepalive", ignoreCase = true) }
 
                 if (keepAliveUrl != null) {
-                    if (waitForRealInternet()) {
-                        val remaining = parseRemainingSeconds(responseBody) ?: THREE_HOURS_SECONDS
-                        val logoutUrl = extractLogoutUrl(responseBody, keepAliveUrl)
-                        return AuthOutcome.Authenticated(
-                            keepAliveUrl = keepAliveUrl,
-                            logoutUrl = logoutUrl,
-                            magicToken = extractMagicFromUrl(keepAliveUrl),
-                            remainingSeconds = remaining,
-                            detail = "Connected"
-                        )
-                    }
-                    return AuthOutcome.Error("Portal logged in, but Wi-Fi has no internet yet. Retrying...")
+                    val remaining = parseRemainingSeconds(responseBody) ?: THREE_HOURS_SECONDS
+                    val logoutUrl = extractLogoutUrl(responseBody, keepAliveUrl)
+                    return finalizeKeepAliveSession(
+                        keepAliveUrl = keepAliveUrl,
+                        logoutUrl = logoutUrl,
+                        remainingSeconds = remaining
+                    )
                 }
 
                 if (waitForRealInternet()) {

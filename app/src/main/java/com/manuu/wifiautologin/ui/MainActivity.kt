@@ -323,16 +323,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun wireButtons() {
         binding.btnHelp.setOnClickListener {
-            MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.help_title)
-                .setMessage(R.string.help_message)
-                .setNeutralButton(R.string.btn_visit_website) { _, _ -> openWebsite() }
-                .setPositiveButton("OK", null)
-                .show()
+            showHelpDialog()
         }
 
         binding.btnVisitWebsite.setOnClickListener {
             openWebsite()
+        }
+
+        binding.cardMainDeveloper.setOnClickListener {
+            openLinkedInProfile()
         }
 
         binding.btnUpdateApp.setOnClickListener {
@@ -419,6 +418,52 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Throwable) {
             Toast.makeText(this, "No browser found to open website", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun openLinkedInProfile() {
+        try {
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse(getString(R.string.developer_linkedin_url))
+            )
+            startActivity(intent)
+        } catch (_: Throwable) {
+            Toast.makeText(this, "No browser found to open LinkedIn", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showHelpDialog() {
+        val helpView = layoutInflater.inflate(R.layout.dialog_help, null)
+        val stepsContainer = helpView.findViewById<android.widget.LinearLayout>(R.id.helpStepsContainer)
+        val helpCards = listOf(
+            "Connect to Campus Wi-Fi" to "Join any MANUU Campus Wi-Fi, or tap Select Wi-Fi to inspect graphical signal bars and pick the strongest 5 GHz access point.",
+            "Save Credential Once" to "Enter your MANUU Username and Password in the card below and tap Save Credential. Credentials stay encrypted offline on your phone.",
+            "Connected & Protected" to "Once the center circle turns green, internet is verified. The 45-second watchdog keeps your session alive across rooms and resumes.",
+            "Auto Switch Stronger Wi-Fi" to "If signal drops low, the app automatically prefers stronger campus Wi-Fi points (Android 10+ may show the system Wi-Fi confirmation panel).",
+            "Pause, Login or Switch User" to "Tap Stop to pause auto-login, Login to reconnect immediately, or enter new credentials and tap Save Credential to change accounts."
+        )
+
+        helpCards.forEachIndexed { idx, (title, body) ->
+            val cardView = layoutInflater.inflate(R.layout.item_help_step_card, stepsContainer, false)
+            cardView.findViewById<android.widget.TextView>(R.id.tvHelpStepNumber).text = (idx + 1).toString()
+            cardView.findViewById<android.widget.TextView>(R.id.tvHelpStepTitle).text = title
+            cardView.findViewById<android.widget.TextView>(R.id.tvHelpStepBody).text = body
+            stepsContainer.addView(cardView)
+        }
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setView(helpView)
+            .setNeutralButton(R.string.btn_visit_website) { _, _ -> openWebsite() }
+            .setPositiveButton("Got It", null)
+            .create()
+
+        helpView.findViewById<com.google.android.material.card.MaterialCardView>(R.id.cardHelpDeveloper)
+            .setOnClickListener {
+                dialog.dismiss()
+                openLinkedInProfile()
+            }
+
+        dialog.show()
     }
 
     private fun showWifiPickerDialog() {

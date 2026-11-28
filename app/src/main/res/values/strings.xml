@@ -9,9 +9,14 @@
     <string name="btn_help">Help</string>
     <string name="btn_visit_website">Visit Website</string>
     <string name="website_url">https://manuuwifi.vercel.app/</string>
+    <string name="developer_label">DEVELOPER</string>
+    <string name="developer_name">Saleh Hayat</string>
+    <string name="developer_role">MCA 2nd Year</string>
+    <string name="developer_linkedin_chip">LinkedIn: www.linkedin.com/in/saleh-hayat-9504ab260</string>
+    <string name="developer_linkedin_url">https://www.linkedin.com/in/saleh-hayat-9504ab260</string>
     <string name="btn_select_wifi">Select Wi-Fi</string>
     <string name="notification_channel_name">Wi-Fi Keepalive Service</string>
     <string name="notification_channel_desc">Keeps your MANUU Wi-Fi session active and auto-logs in across rooms</string>
     <string name="help_title">Help &amp; Policy</string>
-    <string name="help_message">How to Use:\n\n1. Connect to any MANUU Campus Wi-Fi (or tap Select Wi-Fi to scan and pick the highest-power 5 GHz / strong signal Wi-Fi).\n2. Enter your Username and Password, then tap Save Credential.\n3. When the center circle turns green, you are Connected. The app automatically keeps your session alive across all rooms and switches/suggests stronger Wi-Fi if your signal becomes low.\n4. Tap Stop to pause auto-login, or Login to reconnect when stopped.\n5. To change accounts while connected, enter the new Username/Password and tap Save Credential.\n\nPrivacy &amp; License Policy:\n\n• 100% Offline: Your credentials are encrypted and stored locally on your device only. Nothing is sent to any external server.\n• Note on Android 10+: Android may ask you to confirm switching Wi-Fi in the quick Wi-Fi panel when choosing a different SSID.\n• Permitted Use: Intended for authorized MANUU campus Wi-Fi users. Provided as-is without warranty.\n\nAuthor: Hayat</string>
+    <string name="help_message">How to Use:\n\n1. Connect to any MANUU Campus Wi-Fi (or tap Select Wi-Fi to scan and pick the highest-power 5 GHz / strong signal Wi-Fi).\n2. Enter your Username and Password, then tap Save Credential.\n3. When the center circle turns green, you are Connected. The app automatically keeps your session alive across all rooms and switches/suggests stronger Wi-Fi if your signal becomes low.\n4. Tap Stop to pause auto-login, or Login to reconnect when stopped.\n5. To change accounts while connected, enter the new Username/Password and tap Save Credential.\n\nPrivacy &amp; License Policy:\n\n• 100% Offline: Your credentials are encrypted and stored locally on your device only. Nothing is sent to any external server.\n• Note on Android 10+: Android may ask you to confirm switching Wi-Fi in the quick Wi-Fi panel when choosing a different SSID.\n• Permitted Use: Intended for authorized MANUU campus Wi-Fi users. Provided as-is without warranty.\n\nDeveloper: Saleh Hayat (MCA 2nd Year)\nLinkedIn: www.linkedin.com/in/saleh-hayat-9504ab260</string>
 </resources>

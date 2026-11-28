@@ -650,10 +650,19 @@ object WifiAuthController {
                     }
 
                     is FortiGateClient.AuthOutcome.Error -> {
-                        prefs.clearSessionUrls()
+                        val hasKeepAlive = !outcome.keepAliveUrl.isNullOrBlank()
+                        if (hasKeepAlive) {
+                            prefs.keepAliveUrl = outcome.keepAliveUrl
+                        } else {
+                            prefs.clearSessionUrls()
+                        }
                         // Keep serviceEnabled = true so background monitoring automatically retries when portal recovers.
                         publish(appContext, SecurePrefs.STATE_ERROR, outcome.reason, true, 0L)
-                        scheduleAutoRetryAfterTransientError(appContext, expectedGeneration ?: authGeneration)
+                        scheduleAutoRetryAfterTransientError(
+                            appContext,
+                            expectedGeneration ?: authGeneration,
+                            delayMs = if (hasKeepAlive) 5_000L else 10_000L
+                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -680,9 +689,13 @@ object WifiAuthController {
         }
     }
 
-    private fun scheduleAutoRetryAfterTransientError(appContext: Context, gen: Long) {
+    private fun scheduleAutoRetryAfterTransientError(
+        appContext: Context,
+        gen: Long,
+        delayMs: Long = 10_000L
+    ) {
         scope.launch {
-            kotlinx.coroutines.delay(10_000L)
+            kotlinx.coroutines.delay(delayMs)
             if (gen != authGeneration) return@launch
             val prefs = SecurePrefs(appContext)
             if (!prefs.serviceEnabled || credentialsRejected || !prefs.hasCredentials()) return@launch

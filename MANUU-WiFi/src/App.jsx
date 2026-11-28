@@ -18,11 +18,57 @@ function formatDate(iso) {
   }
 }
 
+const HOW_TO_USE_CARDS = [
+  {
+    number: 1,
+    title: 'Download the App',
+    text: (
+      <>
+        Tap <strong>Download Android (.apk)</strong> above. If Chrome displays{' '}
+        <em>&ldquo;File might be harmful&rdquo;</em> (standard for any APK outside Play Store), tap{' '}
+        <strong>Download anyway</strong> and open the file.
+      </>
+    )
+  },
+  {
+    number: 2,
+    title: 'Allow Install Prompt',
+    text: (
+      <>
+        If Google Play Protect prompts, tap <strong>More details → Install anyway</strong>. If that
+        option is hidden, open <strong>Play Store → Profile → Play Protect → Settings</strong>,
+        temporarily pause scanning, install the app, and turn it back on.
+      </>
+    )
+  },
+  {
+    number: 3,
+    title: 'Pick Strong Campus Wi-Fi',
+    text: (
+      <>
+        Connect to campus Wi-Fi, or tap <strong>Select Wi-Fi</strong> inside the app to view
+        graphical signal bars and choose the strongest 5 GHz point in range.
+      </>
+    )
+  },
+  {
+    number: 4,
+    title: 'Save Credential & Stay Online',
+    text: (
+      <>
+        Enter your MANUU <strong>Username</strong> and <strong>Password</strong> once and tap{' '}
+        <strong>Save Credential</strong>. Once the circle turns <strong>green</strong>, the app
+        auto-logs in across rooms and guards against stalls.
+      </>
+    )
+  }
+];
+
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.3.2',
-    versionCode: 24,
+    version: '1.3.3',
+    versionCode: 25,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +76,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Enhanced live graphical Wi-Fi bars via Android signalStrength, non-resetting 45s stall watchdog, and silent resume internet verification.'
+    'Card-based How to Use guide in app & web, Developer card (Saleh Hayat, MCA 2nd Year) with LinkedIn, graphical signal bars, and 45s stall watchdog.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -309,12 +355,21 @@ export default function App() {
         </section>
 
         <section className="install-card">
-          <h2>How to Install (Without Warning Trouble)</h2>
-          <ol>
-            <li><strong>Android Download:</strong> Tap <strong>Download Android (.apk)</strong>. If Chrome shows <em>&ldquo;File might be harmful&rdquo;</em> (standard for any APK outside Play Store), tap <strong>Download anyway</strong> and open the file.</li>
-            <li><strong>If Google Play Protect warns:</strong> Tap <strong>More details → Install anyway</strong>. (If &ldquo;Install anyway&rdquo; does not appear on your phone, open <strong>Play Store → Profile → Play Protect → Settings (gear) → temporarily turn off Scan apps with Play Protect</strong>, install MANUU WiFi, then turn it back on.)</li>
-            <li>Enter your MANUU Username &amp; Password once and tap <strong>Save Credential</strong>.</li>
-          </ol>
+          <div className="how-to-header">
+            <h2>How to Use</h2>
+            <p className="how-to-sub">Follow these numbered cards in order to get started smoothly.</p>
+          </div>
+          <div className="how-to-grid">
+            {HOW_TO_USE_CARDS.map((item) => (
+              <article key={item.number} className="how-to-item-card">
+                <div className="how-to-item-top">
+                  <span className="how-to-num-badge">{item.number}</span>
+                  <h3>{item.title}</h3>
+                </div>
+                <p>{item.text}</p>
+              </article>
+            ))}
+          </div>
         </section>
 
         {/* Feedback / Issue Report Form */}
@@ -489,10 +544,29 @@ export default function App() {
             </div>
           )}
         </section>
+        {/* Developer Card */}
+        <section className="developer-card">
+          <div className="developer-card-left">
+            <div className="developer-avatar" aria-hidden="true">SH</div>
+            <div>
+              <div className="developer-eyebrow">Developer</div>
+              <div className="developer-name">Saleh Hayat</div>
+              <div className="developer-role">MCA 2nd Year</div>
+            </div>
+          </div>
+          <a
+            className="developer-linkedin-btn"
+            href="https://www.linkedin.com/in/saleh-hayat-9504ab260"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            LinkedIn: www.linkedin.com/in/saleh-hayat-9504ab260
+          </a>
+        </section>
       </main>
 
       <footer className="footer">
-        <span>MANUU WiFi • Author: Hayat</span>
+        <span>MANUU WiFi • Developer: Saleh Hayat (MCA 2nd Year)</span>
       </footer>
     </div>
   );
