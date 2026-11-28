@@ -94,7 +94,9 @@ class WifiKeepAliveService : Service() {
         }
 
         enterForegroundSafely(prefs.lastStatus.ifBlank { "Connected" })
-        restartPeriodicLoop()
+        if (periodicJob?.isActive != true) {
+            restartPeriodicLoop()
+        }
         return START_STICKY
     }
 
@@ -426,7 +428,7 @@ class WifiKeepAliveService : Service() {
     private fun restartPeriodicLoop() {
         periodicJob?.cancel()
         periodicJob = serviceScope.launch {
-            var lastKeepAliveMs = System.currentTimeMillis()
+            var lastKeepAliveMs = prefs.lastKeepAliveTimestamp.takeIf { it > 0L } ?: System.currentTimeMillis()
             while (isActive && prefs.serviceEnabled) {
                 // Lightweight 45s connectivity watchdog detects silent firewall/portal stalls while Wi-Fi signal stays high.
                 delay(45_000L)

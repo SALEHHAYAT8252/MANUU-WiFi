@@ -3,14 +3,14 @@ import path from 'path';
 import { COUNTER_DOC_ID, getDownloadsCollection } from './_mongo.js';
 
 const APK_FILENAME = 'MANUU-WiFi.apk';
-const APK_VERSION = '1.3.1';
-const APK_VERSION_CODE = 23;
+const APK_VERSION = '1.3.2';
+const APK_VERSION_CODE = 24;
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
 
   const apkPath = path.join(process.cwd(), 'public', APK_FILENAME);
-  const sizeBytes = fs.existsSync(apkPath) ? fs.statSync(apkPath).size : 2724289;
+  const sizeBytes = fs.existsSync(apkPath) ? fs.statSync(apkPath).size : 2818109;
 
   try {
     const col = await getDownloadsCollection();

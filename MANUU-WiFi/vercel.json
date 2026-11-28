@@ -22,6 +22,10 @@
         {
           "key": "Content-Disposition",
           "value": "attachment; filename=\"MANUU-WiFi.apk\""
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
         }
       ]
     }

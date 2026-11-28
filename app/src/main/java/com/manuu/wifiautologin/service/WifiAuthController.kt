@@ -109,8 +109,16 @@ object WifiAuthController {
                     WifiNetworkProvider.reportWifiConnected(appContext, wifiNet)
                 }
                 evaluateWifiHealthAsync(appContext)
-                if (now - prefs.lastKeepAliveTimestamp > 90_000L) {
-                    triggerAsyncCheck(appContext, delayMs = 0L, silentIfActive = true)
+                if (wifiNet != null) {
+                    // Verify real internet silently in background without showing loading spinner unless stalled.
+                    scope.launch {
+                        val quickClient = FortiGateClient(wifiNet, SecurePrefs.PORTAL_BASE_URL)
+                        if (!quickClient.checkInternetWorkingQuick()) {
+                            triggerAsyncCheck(appContext, delayMs = 0L, silentIfActive = false)
+                        } else if (System.currentTimeMillis() - prefs.lastKeepAliveTimestamp > 90_000L) {
+                            triggerAsyncCheck(appContext, delayMs = 0L, silentIfActive = true)
+                        }
+                    }
                 }
             } else if (cur.state != SecurePrefs.STATE_WORKING) {
                 triggerAsyncCheck(appContext, delayMs = 0L, silentIfActive = true)

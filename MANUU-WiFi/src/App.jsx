@@ -21,8 +21,8 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.3.1',
-    versionCode: 23,
+    version: '1.3.2',
+    versionCode: 24,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +30,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Added graphical connected Wi-Fi signal bars on home card, 45-second internet stall watchdog auto-relogin, and balanced low-to-high auto-switching.'
+    'Enhanced live graphical Wi-Fi bars via Android signalStrength, non-resetting 45s stall watchdog, and silent resume internet verification.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');

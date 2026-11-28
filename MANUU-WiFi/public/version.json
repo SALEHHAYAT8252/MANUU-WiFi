@@ -1,6 +1,6 @@
 {
-  "versionCode": 23,
-  "versionName": "1.3.1",
+  "versionCode": 24,
+  "versionName": "1.3.2",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
-  "notes": "Added graphical connected Wi-Fi signal bars on home card, 45-second internet stall watchdog auto-relogin, and balanced low-to-high auto-switching."
+  "notes": "Enhanced live graphical Wi-Fi bars via Android signalStrength, non-resetting 45s stall watchdog, and silent resume internet verification."
 }

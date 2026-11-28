@@ -166,27 +166,36 @@ object WifiScannerHelper {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
         var info: WifiInfo? = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cm != null) {
-            val wifiNet = WifiNetworkProvider.findActiveWifiNetwork(appContext)
-            val caps = wifiNet?.let { cm.getNetworkCapabilities(it) }
-            info = caps?.transportInfo as? WifiInfo
+        var capSignal = Int.MIN_VALUE
+        val wifiNet = WifiNetworkProvider.findActiveWifiNetwork(appContext)
+        val caps = if (cm != null && wifiNet != null) cm.getNetworkCapabilities(wifiNet) else null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && caps != null) {
+            capSignal = caps.signalStrength
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && caps != null) {
+            info = caps.transportInfo as? WifiInfo
         }
         if (info == null) {
             info = wm.connectionInfo
         }
-        if (info == null || info.networkId == -1 && info.rssi <= -127) {
+        val effectiveRssi = when {
+            capSignal in -120..-1 -> capSignal
+            info != null && info.rssi in -120..-1 -> info.rssi
+            else -> info?.rssi ?: -127
+        }
+        if (wifiNet == null && (info == null || (info.networkId == -1 && effectiveRssi <= -127))) {
             return null
         }
 
-        val rawSsid = info.ssid?.removePrefix("\"")?.removeSuffix("\"").orEmpty()
+        val rawSsid = info?.ssid?.removePrefix("\"")?.removeSuffix("\"").orEmpty()
         val ssid = if (rawSsid.isBlank() || rawSsid == "<unknown ssid>") "Connected Wi-Fi" else rawSsid
-        val bssid = info.bssid.orEmpty()
+        val bssid = info?.bssid.orEmpty()
         return CurrentWifiStatus(
             ssid = ssid,
             bssid = bssid,
-            rssi = info.rssi,
-            frequencyMhz = info.frequency,
-            linkSpeedMbps = info.linkSpeed
+            rssi = effectiveRssi,
+            frequencyMhz = info?.frequency ?: 0,
+            linkSpeedMbps = info?.linkSpeed ?: 0
         )
     }
 
