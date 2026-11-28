@@ -67,8 +67,8 @@ const HOW_TO_USE_CARDS = [
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.3.7',
-    versionCode: 29,
+    version: '1.3.8',
+    versionCode: 30,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -76,7 +76,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Increased right spacing inside Help dialog so cards do not touch the vertical scrollbar.'
+    'Rebranded app & site to ManuuNet so the full name displays cleanly on Android home screens without truncation.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -269,7 +269,7 @@ export default function App() {
             />
           </svg>
           <div>
-            <div className="brand-title">MANUU WIFI</div>
+            <div className="brand-title">ManuuNet</div>
             <div className="brand-sub">Official Campus Auto-Login App</div>
           </div>
         </div>
@@ -376,7 +376,7 @@ export default function App() {
         <section className="feedback-form-card">
           <h2>Share Feedback or Report an Issue</h2>
           <p className="section-sub">
-            Let us know how well MANUU WiFi works for you, or raise any issue you face in your room or device.
+            Let us know how well ManuuNet works for you, or raise any issue you face in your room or device.
           </p>
 
           <form onSubmit={handleSubmitFeedback} className="feedback-form">
@@ -580,7 +580,7 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        <span>MANUU WiFi • Developer: Saleh Hayat (MCA 2nd Year)</span>
+        <span>ManuuNet • Developer: Saleh Hayat (MCA 2nd Year)</span>
       </footer>
     </div>
   );

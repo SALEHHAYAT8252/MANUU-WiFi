@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MANUU WIFI LOGIN</string>
+    <string name="app_name">ManuuNet</string>
     <string name="credentials_header">Save WiFi Credential</string>
     <string name="username_hint">Username</string>
     <string name="password_hint">Password</string>

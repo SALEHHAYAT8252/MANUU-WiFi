@@ -1,6 +1,6 @@
 {
-  "versionCode": 29,
-  "versionName": "1.3.7",
+  "versionCode": 30,
+  "versionName": "1.3.8",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
-  "notes": "Increased right spacing inside Help dialog so cards do not touch the vertical scrollbar."
+  "notes": "Rebranded app & site to ManuuNet so the full name displays cleanly on Android home screens without truncation."
 }
