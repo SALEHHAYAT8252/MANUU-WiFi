@@ -1,0 +1,18 @@
+<resources>
+    <color name="brand_navy">#0B1F3A</color>
+    <color name="brand_navy_light">#14345E</color>
+    <color name="brand_cyan">#0EA5E9</color>
+    <color name="brand_cyan_dark">#0284C7</color>
+    <color name="brand_green">#059669</color>
+    <color name="brand_green_soft">#D1FAE5</color>
+    <color name="brand_amber">#B45309</color>
+    <color name="brand_amber_soft">#FEF3C7</color>
+    <color name="brand_red">#DC2626</color>
+    <color name="brand_red_soft">#FEE2E2</color>
+    <color name="surface_bg">#EEF3F9</color>
+    <color name="card_bg">#FFFFFF</color>
+    <color name="card_stroke">#DCE5F0</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+    <color name="white">#FFFFFF</color>
+</resources>

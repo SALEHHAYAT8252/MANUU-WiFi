@@ -1,0 +1,324 @@
+package com.manuu.wifiautologin.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import com.manuu.wifiautologin.R
+import com.manuu.wifiautologin.data.SecurePrefs
+import com.manuu.wifiautologin.network.WifiScannerHelper
+import com.manuu.wifiautologin.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * Background service that monitors ALL Wi-Fi / AP (BSSID) / room changes via NetworkCallback
+ * and Wi-Fi broadcasts, triggers portal auto-login, checks low signal vs high-power Wi-Fi,
+ * and runs the automatic 2-hour keepalive loop.
+ */
+class WifiKeepAliveService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var prefs: SecurePrefs
+
+    private var periodicJob: Job? = null
+    private var stateObserverJob: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var wifiBroadcastReceiver: BroadcastReceiver? = null
+    private var lastLinkSignature: String? = null
+    private var lastBssid: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = SecurePrefs(this)
+        createNotificationChannel()
+        registerWifiCallback()
+        registerWifiBroadcastReceiver()
+        observeUiState()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action ?: ACTION_START
+        if (action == ACTION_STOP) {
+            WifiAuthController.stopAll(this)
+            stopForegroundCompat()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (action == ACTION_REFRESH_NOW) {
+            WifiAuthController.startOrLogin(this)
+        }
+
+        enterForegroundSafely(prefs.lastStatus.ifBlank { "Connected" })
+        restartPeriodicLoop()
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        unregisterWifiCallback()
+        unregisterWifiBroadcastReceiver()
+        periodicJob?.cancel()
+        stateObserverJob?.cancel()
+        serviceScope.cancel()
+        stopForegroundCompat()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun observeUiState() {
+        stateObserverJob?.cancel()
+        stateObserverJob = serviceScope.launch {
+            WifiAuthController.uiState.collect { ui ->
+                if (!ui.serviceEnabled && ui.state == SecurePrefs.STATE_IDLE) {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.cancel(NOTIFICATION_ID)
+                } else {
+                    try {
+                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                        nm?.notify(NOTIFICATION_ID, buildNotification(ui.statusText))
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
+    }
+
+    private fun enterForegroundSafely(text: String) {
+        try {
+            val notification = buildNotification(text)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun stopForegroundCompat() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIFICATION_ID)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun registerWifiCallback() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (!prefs.serviceEnabled) return
+                WifiAuthController.credentialsRejected = false
+                WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 600L)
+                WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
+            }
+
+            override fun onCapabilitiesChanged(
+                network: Network,
+                networkCapabilities: NetworkCapabilities
+            ) {
+                if (!prefs.serviceEnabled) return
+                val hasCaptive = networkCapabilities.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL
+                )
+                if (hasCaptive && !WifiAuthController.credentialsRejected) {
+                    WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 300L)
+                }
+                checkForBssidRoam()
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                if (!prefs.serviceEnabled) return
+                val sig = linkProperties.linkAddresses.joinToString(",") + "|" +
+                    linkProperties.routes.joinToString(",") { it.gateway?.hostAddress.orEmpty() }
+                if (sig != lastLinkSignature) {
+                    val isInitial = lastLinkSignature == null
+                    lastLinkSignature = sig
+                    if (!isInitial && !WifiAuthController.credentialsRejected) {
+                        WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 700L)
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                lastLinkSignature = null
+                lastBssid = null
+            }
+        }
+
+        networkCallback = callback
+        try {
+            cm.registerNetworkCallback(request, callback)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun registerWifiBroadcastReceiver() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (!prefs.serviceEnabled) return
+                when (intent?.action) {
+                    WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
+                        checkForBssidRoam()
+                    }
+                    WifiManager.RSSI_CHANGED_ACTION -> {
+                        WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
+                    }
+                }
+            }
+        }
+        wifiBroadcastReceiver = receiver
+        val filter = IntentFilter().apply {
+            addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+            addAction(WifiManager.RSSI_CHANGED_ACTION)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun checkForBssidRoam() {
+        val currentBssid = WifiScannerHelper.getCurrentWifiStatus(this)?.bssid.orEmpty()
+        if (currentBssid.isNotBlank() && currentBssid != "02:00:00:00:00:00") {
+            val changed = lastBssid != null && currentBssid != lastBssid
+            lastBssid = currentBssid
+            if (changed && !WifiAuthController.credentialsRejected) {
+                // AP / room changed even if IP stayed the same — verify & re-authenticate immediately.
+                WifiAuthController.triggerAsyncCheck(this, delayMs = 600L)
+            }
+        }
+    }
+
+    private fun unregisterWifiCallback() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        networkCallback?.let {
+            try {
+                cm.unregisterNetworkCallback(it)
+            } catch (_: Throwable) {
+            }
+        }
+        networkCallback = null
+    }
+
+    private fun unregisterWifiBroadcastReceiver() {
+        wifiBroadcastReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Throwable) {
+            }
+        }
+        wifiBroadcastReceiver = null
+    }
+
+    private fun restartPeriodicLoop() {
+        periodicJob?.cancel()
+        periodicJob = serviceScope.launch {
+            val intervalMs = SecurePrefs.AUTO_KEEPALIVE_MINUTES * 60L * 1000L
+            while (isActive && prefs.serviceEnabled) {
+                delay(intervalMs)
+                if (prefs.serviceEnabled && !WifiAuthController.credentialsRejected) {
+                    WifiAuthController.runCheckBlocking(this@WifiKeepAliveService)
+                }
+            }
+        }
+    }
+
+    private fun buildNotification(statusText: String): Notification {
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val refreshIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, WifiKeepAliveService::class.java).setAction(ACTION_REFRESH_NOW),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopIntent = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, WifiKeepAliveService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_wifi_notify)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(statusText)
+            .setContentIntent(openAppIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(0, getString(R.string.btn_login), refreshIntent)
+            .addAction(0, getString(R.string.btn_stop), stopIntent)
+            .build()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.notification_channel_desc)
+            }
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    companion object {
+        const val ACTION_START = "com.manuu.wifiautologin.action.START"
+        const val ACTION_REFRESH_NOW = "com.manuu.wifiautologin.action.REFRESH_NOW"
+        const val ACTION_STOP = "com.manuu.wifiautologin.action.STOP"
+
+        private const val CHANNEL_ID = "manuu_wifi_keepalive_channel"
+        private const val NOTIFICATION_ID = 1001
+    }
+}

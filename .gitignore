@@ -1,0 +1,14 @@
+.gradle/
+.tooling/
+local.properties
+*.jks
+.env
+**/.env
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+app/build/
+build/
+*.iml
+.idea/

@@ -1,0 +1,596 @@
+package com.manuu.wifiautologin.network
+
+import android.net.Network
+import okhttp3.Dns
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.jsoup.Jsoup
+import java.net.InetAddress
+import java.util.concurrent.TimeUnit
+
+/**
+ * Fast, Wi-Fi-bound FortiGate captive portal client for http://10.140.0.100:1000.
+ * Uses short LAN-tuned timeouts and IP-first captive probing for sub-second detection.
+ */
+class FortiGateClient(
+    private val wifiNetwork: Network? = null,
+    private val portalBaseUrl: String = "http://10.140.0.100:1000"
+) {
+
+    sealed class AuthOutcome {
+        data class Authenticated(
+            val keepAliveUrl: String?,
+            val logoutUrl: String?,
+            val magicToken: String?,
+            val remainingSeconds: Long?,
+            val detail: String
+        ) : AuthOutcome()
+
+        data class AlreadyOnline(
+            val keepAliveUrl: String?,
+            val remainingSeconds: Long?,
+            val detail: String
+        ) : AuthOutcome()
+
+        data class InvalidCredentials(val reason: String) : AuthOutcome()
+
+        data class Error(val reason: String) : AuthOutcome()
+    }
+
+    private val client: OkHttpClient by lazy {
+        val builder = OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .writeTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+
+        if (wifiNetwork != null) {
+            try {
+                builder.socketFactory(wifiNetwork.socketFactory)
+            } catch (_: Throwable) {
+            }
+            builder.dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    return try {
+                        wifiNetwork.getAllByName(hostname).toList()
+                    } catch (_: Throwable) {
+                        Dns.SYSTEM.lookup(hostname)
+                    }
+                }
+            })
+        }
+        builder.build()
+    }
+
+    fun logout(savedLogoutUrl: String?, savedKeepAliveUrl: String?): Boolean {
+        val target = savedLogoutUrl
+            ?: savedKeepAliveUrl?.replace("/keepalive?", "/logout?")
+            ?: return false
+        val validUrl = target.toHttpUrlOrNull() ?: return false
+        return try {
+            val request = Request.Builder().url(validUrl).get().build()
+            client.newCall(request).execute().use { response ->
+                response.isSuccessful || response.isRedirect
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun ensureConnectedAndKeepAlive(
+        username: String,
+        password: String,
+        savedKeepAliveUrl: String?
+    ): AuthOutcome {
+        if (username.isBlank() || password.isBlank()) {
+            return AuthOutcome.Error("Enter username and password first.")
+        }
+
+        return try {
+            // 1. If we already have a keepalive URL, refresh it first.
+            if (!savedKeepAliveUrl.isNullOrBlank()) {
+                when (val keepAliveOutcome = refreshKeepAlive(savedKeepAliveUrl)) {
+                    is KeepAliveCheck.Alive -> {
+                        val captive = detectCaptivePortalOrOnline()
+                        return when (captive) {
+                            is ProbeResult.CaptiveLogin ->
+                                performLoginAtUrl(captive.loginUrl, username, password)
+                            else -> AuthOutcome.Authenticated(
+                                keepAliveUrl = keepAliveOutcome.keepAliveUrl,
+                                logoutUrl = keepAliveOutcome.logoutUrl,
+                                magicToken = extractMagicFromUrl(keepAliveOutcome.keepAliveUrl),
+                                remainingSeconds = keepAliveOutcome.remainingSeconds,
+                                detail = "Connected"
+                            )
+                        }
+                    }
+
+                    is KeepAliveCheck.RedirectToLogin -> {
+                        return performLoginAtUrl(keepAliveOutcome.loginUrl, username, password)
+                    }
+
+                    is KeepAliveCheck.ExpiredOrInvalid -> {
+                        // Fall through to fast captive probe.
+                    }
+                }
+            }
+
+            // 2. Fast probe (zero-DNS IP probe first, then gstatic 204).
+            when (val probe = detectCaptivePortalOrOnline()) {
+                is ProbeResult.CaptiveLogin -> performLoginAtUrl(probe.loginUrl, username, password)
+                is ProbeResult.Online -> AuthOutcome.AlreadyOnline(
+                    keepAliveUrl = savedKeepAliveUrl,
+                    remainingSeconds = null,
+                    detail = "Connected"
+                )
+                is ProbeResult.Unknown -> {
+                    val directLogin = inspectUrlForLogin(portalBaseUrl)
+                    if (directLogin is ProbeResult.CaptiveLogin) {
+                        performLoginAtUrl(directLogin.loginUrl, username, password)
+                    } else {
+                        AuthOutcome.Error("Campus Wi-Fi portal not reachable.")
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            AuthOutcome.Error(t.message ?: "Connection error")
+        }
+    }
+
+    private sealed class ProbeResult {
+        data class CaptiveLogin(val loginUrl: String) : ProbeResult()
+        object Online : ProbeResult()
+        object Unknown : ProbeResult()
+    }
+
+    private sealed class KeepAliveCheck {
+        data class Alive(
+            val keepAliveUrl: String,
+            val logoutUrl: String?,
+            val remainingSeconds: Long?
+        ) : KeepAliveCheck()
+
+        data class RedirectToLogin(val loginUrl: String) : KeepAliveCheck()
+        object ExpiredOrInvalid : KeepAliveCheck()
+    }
+
+    private fun refreshKeepAlive(keepAliveUrl: String): KeepAliveCheck {
+        val validUrl = keepAliveUrl.toHttpUrlOrNull() ?: return KeepAliveCheck.ExpiredOrInvalid
+        return try {
+            val request = Request.Builder().url(validUrl).get().build()
+            client.newCall(request).execute().use { response ->
+                val code = response.code
+                val location = response.header("Location")
+                val body = response.body?.string().orEmpty()
+
+                if (location != null && location.contains("fgtauth", ignoreCase = true)) {
+                    return KeepAliveCheck.RedirectToLogin(resolveUrl(keepAliveUrl, location))
+                }
+
+                val embeddedRedirect = extractRedirectUrlFromHtml(body, keepAliveUrl)
+                if (embeddedRedirect != null && embeddedRedirect.contains("fgtauth", ignoreCase = true)) {
+                    return KeepAliveCheck.RedirectToLogin(embeddedRedirect)
+                }
+
+                if (code in 200..299 && (
+                        body.contains("keepalive", ignoreCase = true) ||
+                            body.contains("Time Remaining", ignoreCase = true) ||
+                            body.contains("logout", ignoreCase = true)
+                        )
+                ) {
+                    val updatedKeepAlive = extractKeepAliveUrl(body, keepAliveUrl) ?: keepAliveUrl
+                    val logoutUrl = extractLogoutUrl(body, updatedKeepAlive)
+                    val remaining = parseRemainingSeconds(body)
+                    return KeepAliveCheck.Alive(updatedKeepAlive, logoutUrl, remaining)
+                }
+
+                KeepAliveCheck.ExpiredOrInvalid
+            }
+        } catch (_: Throwable) {
+            KeepAliveCheck.ExpiredOrInvalid
+        }
+    }
+
+    private fun detectCaptivePortalOrOnline(): ProbeResult {
+        for (probeUrl in PROBE_URLS) {
+            when (val res = inspectUrlForLogin(probeUrl)) {
+                is ProbeResult.CaptiveLogin -> return res
+                is ProbeResult.Online -> return res
+                is ProbeResult.Unknown -> continue
+            }
+        }
+        return ProbeResult.Unknown
+    }
+
+    private fun inspectUrlForLogin(probeUrl: String): ProbeResult {
+        var currentUrl = probeUrl
+        repeat(MAX_REDIRECT_HOPS) {
+            val parsedUrl = currentUrl.toHttpUrlOrNull() ?: return ProbeResult.Unknown
+            val request = Request.Builder()
+                .url(parsedUrl)
+                .header("Cache-Control", "no-cache")
+                .get()
+                .build()
+
+            val nextUrl: String? = try {
+                client.newCall(request).execute().use { response ->
+                    val code = response.code
+                    val location = response.header("Location")
+                    val body = if (code in 200..399) response.body?.string().orEmpty() else ""
+
+                    if (code == 204) {
+                        return ProbeResult.Online
+                    }
+
+                    if (currentUrl.contains("fgtauth", ignoreCase = true) ||
+                        (body.contains("fgtauth", ignoreCase = true) && body.contains("<form", ignoreCase = true))
+                    ) {
+                        return ProbeResult.CaptiveLogin(currentUrl)
+                    }
+
+                    if (location != null) {
+                        val resolved = resolveUrl(currentUrl, location)
+                        if (resolved.contains("fgtauth", ignoreCase = true) ||
+                            resolved.contains("login?", ignoreCase = true)
+                        ) {
+                            return ProbeResult.CaptiveLogin(resolved)
+                        }
+                        val resolvedHost = resolved.toHttpUrlOrNull()?.host.orEmpty()
+                        // Only treat as real internet if external HTTPS probe resolves to a public probe host.
+                        if (resolved.startsWith("https://", ignoreCase = true) &&
+                            !isCampusOrPrivateHost(resolvedHost) &&
+                            isKnownPublicProbeHost(resolvedHost)
+                        ) {
+                            return ProbeResult.Online
+                        }
+                        resolved
+                    } else {
+                        val htmlRedirect = extractRedirectUrlFromHtml(body, currentUrl)
+                        when {
+                            htmlRedirect != null && htmlRedirect.contains("fgtauth", ignoreCase = true) ->
+                                return ProbeResult.CaptiveLogin(htmlRedirect)
+                            htmlRedirect != null -> htmlRedirect
+                            body.contains("<form", ignoreCase = true) &&
+                                body.contains("password", ignoreCase = true) &&
+                                (currentUrl.startsWith(portalBaseUrl, ignoreCase = true) ||
+                                    isCampusOrPrivateHost(parsedUrl.host)) ->
+                                return ProbeResult.CaptiveLogin(currentUrl)
+                            else -> null
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                null
+            }
+
+            if (nextUrl == null || nextUrl == currentUrl) {
+                return ProbeResult.Unknown
+            }
+            currentUrl = nextUrl
+        }
+        return ProbeResult.Unknown
+    }
+
+    private fun isInternetReachableFast(): Boolean {
+        return try {
+            val request = Request.Builder()
+                .url("http://connectivitycheck.gstatic.com/generate_204")
+                .header("Cache-Control", "no-cache")
+                .get()
+                .build()
+            client.newCall(request).execute().use { it.code == 204 }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun performLoginAtUrl(loginUrl: String, username: String, password: String): AuthOutcome {
+        val validLoginUrl = loginUrl.toHttpUrlOrNull()
+            ?: return AuthOutcome.Error("Invalid portal URL.")
+
+        return try {
+            val getRequest = Request.Builder()
+                .url(validLoginUrl)
+                .header("Cache-Control", "no-cache")
+                .get()
+                .build()
+
+            val loginPageHtml = client.newCall(getRequest).execute().use { response ->
+                val location = response.header("Location")
+                if (location != null && location.contains("keepalive", ignoreCase = true)) {
+                    val keepAlive = resolveUrl(loginUrl, location)
+                    return AuthOutcome.Authenticated(
+                        keepAliveUrl = keepAlive,
+                        logoutUrl = keepAlive.replace("/keepalive?", "/logout?"),
+                        magicToken = extractMagicFromUrl(keepAlive),
+                        remainingSeconds = THREE_HOURS_SECONDS,
+                        detail = "Connected"
+                    )
+                }
+                response.body?.string().orEmpty()
+            }
+
+            if (loginPageHtml.isBlank()) {
+                return AuthOutcome.Error("Empty response from campus portal.")
+            }
+
+            val parsedForm = parseFortiGateLoginForm(loginUrl, loginPageHtml, username, password)
+                ?: return AuthOutcome.Error("Login form not found on portal.")
+
+            val actionHttpUrl = parsedForm.actionUrl.toHttpUrlOrNull()
+                ?: return AuthOutcome.Error("Invalid portal form action.")
+
+            val formBodyBuilder = FormBody.Builder()
+            for ((key, value) in parsedForm.fields) {
+                formBodyBuilder.add(key, value)
+            }
+
+            val postRequest = Request.Builder()
+                .url(actionHttpUrl)
+                .header("Referer", loginUrl)
+                .header("Origin", originOf(loginUrl))
+                .post(formBodyBuilder.build())
+                .build()
+
+            client.newCall(postRequest).execute().use { response ->
+                val location = response.header("Location")
+                val responseBody = response.body?.string().orEmpty()
+
+                if (location != null) {
+                    val resolvedLocation = resolveUrl(parsedForm.actionUrl, location)
+                    if (resolvedLocation.contains("keepalive", ignoreCase = true)) {
+                        return AuthOutcome.Authenticated(
+                            keepAliveUrl = resolvedLocation,
+                            logoutUrl = resolvedLocation.replace("/keepalive?", "/logout?"),
+                            magicToken = extractMagicFromUrl(resolvedLocation),
+                            remainingSeconds = THREE_HOURS_SECONDS,
+                            detail = "Connected"
+                        )
+                    }
+                    if (resolvedLocation.contains("fgtauth", ignoreCase = true)) {
+                        return AuthOutcome.InvalidCredentials("Invalid username or password.")
+                    }
+                }
+
+                if (isAuthFailureBody(responseBody)) {
+                    return AuthOutcome.InvalidCredentials("Invalid username or password.")
+                }
+
+                val keepAliveUrl = extractKeepAliveUrl(responseBody, parsedForm.actionUrl)
+                    ?: extractRedirectUrlFromHtml(responseBody, parsedForm.actionUrl)
+                        ?.takeIf { it.contains("keepalive", ignoreCase = true) }
+
+                if (keepAliveUrl != null) {
+                    val remaining = parseRemainingSeconds(responseBody) ?: THREE_HOURS_SECONDS
+                    val logoutUrl = extractLogoutUrl(responseBody, keepAliveUrl)
+                    return AuthOutcome.Authenticated(
+                        keepAliveUrl = keepAliveUrl,
+                        logoutUrl = logoutUrl,
+                        magicToken = extractMagicFromUrl(keepAliveUrl),
+                        remainingSeconds = remaining,
+                        detail = "Connected"
+                    )
+                }
+
+                if (isInternetReachableFast()) {
+                    return AuthOutcome.Authenticated(
+                        keepAliveUrl = null,
+                        logoutUrl = null,
+                        magicToken = extractMagicFromUrl(loginUrl),
+                        remainingSeconds = THREE_HOURS_SECONDS,
+                        detail = "Connected"
+                    )
+                }
+
+                AuthOutcome.Error("Portal did not confirm login. Retry.")
+            }
+        } catch (t: Throwable) {
+            AuthOutcome.Error(t.message ?: "Portal connection error")
+        }
+    }
+
+    companion object {
+        private const val MAX_REDIRECT_HOPS = 4
+        private const val THREE_HOURS_SECONDS = 3L * 60L * 60L
+
+        // IP-first probe skips DNS completely when unauthenticated on campus Wi-Fi.
+        private val PROBE_URLS = listOf(
+            "http://1.1.1.1/",
+            "http://connectivitycheck.gstatic.com/generate_204",
+            "http://neverssl.com/"
+        )
+
+        private fun isCampusOrPrivateHost(host: String): Boolean {
+            if (host.isBlank()) return false
+            return host.startsWith("10.") ||
+                host.startsWith("192.168.") ||
+                host.matches(Regex("""^172\.(1[6-9]|2\d|3[0-1])\..*""")) ||
+                host.contains("manuu", ignoreCase = true)
+        }
+
+        private fun isKnownPublicProbeHost(host: String): Boolean {
+            return host == "1.1.1.1" ||
+                host == "connectivitycheck.gstatic.com" ||
+                host == "neverssl.com"
+        }
+
+        data class ParsedLoginForm(
+            val actionUrl: String,
+            val fields: Map<String, String>
+        )
+
+        fun parseFortiGateLoginForm(
+            pageUrl: String,
+            html: String,
+            username: String,
+            password: String
+        ): ParsedLoginForm? {
+            val doc = Jsoup.parse(html, pageUrl)
+            val form = doc.select("form").firstOrNull { f ->
+                f.select("input[type=password]").isNotEmpty() ||
+                    f.select("input[name*=user i], input[name*=pass i]").isNotEmpty()
+            } ?: doc.selectFirst("form") ?: return null
+
+            val rawAction = form.attr("action").ifBlank { "/" }
+            val actionUrl = resolveUrl(pageUrl, rawAction)
+
+            val fields = linkedMapOf<String, String>()
+            var usernameSet = false
+            var passwordSet = false
+
+            for (input in form.select("input")) {
+                val name = input.attr("name").trim()
+                if (name.isEmpty()) continue
+                val type = input.attr("type").lowercase()
+                val lowerName = name.lowercase()
+
+                when {
+                    type == "submit" || type == "button" || type == "reset" || type == "image" -> Unit
+
+                    type == "password" || lowerName.contains("pass") -> {
+                        fields[name] = password
+                        passwordSet = true
+                    }
+
+                    (type == "text" || type == "email" || type.isEmpty()) &&
+                        (lowerName.contains("user") || lowerName.contains("login") || lowerName == "uname") -> {
+                        fields[name] = username
+                        usernameSet = true
+                    }
+
+                    type == "hidden" -> {
+                        fields[name] = input.attr("value")
+                    }
+
+                    !usernameSet && (type == "text" || type.isEmpty()) -> {
+                        fields[name] = username
+                        usernameSet = true
+                    }
+
+                    else -> {
+                        fields[name] = input.attr("value")
+                    }
+                }
+            }
+
+            if (!usernameSet) fields["username"] = username
+            if (!passwordSet) fields["password"] = password
+
+            val urlMagic = extractMagicFromUrl(pageUrl)
+            if (!urlMagic.isNullOrBlank() && fields["magic"].isNullOrBlank()) {
+                fields["magic"] = urlMagic
+            }
+            if (!fields.containsKey("4Tredir")) {
+                fields["4Tredir"] = "http://connectivitycheck.gstatic.com/generate_204"
+            }
+
+            return ParsedLoginForm(actionUrl = actionUrl, fields = fields)
+        }
+
+        fun extractRedirectUrlFromHtml(html: String, baseUrl: String): String? {
+            if (html.isBlank()) return null
+
+            val metaDoc = Jsoup.parse(html, baseUrl)
+            val metaRefresh = metaDoc.select("meta[http-equiv~=refresh i]").firstOrNull()
+            if (metaRefresh != null) {
+                val content = metaRefresh.attr("content")
+                val urlMatch = Regex("""url\s*=\s*['"]?([^'">\s]+)['"]?""", RegexOption.IGNORE_CASE)
+                    .find(content)
+                if (urlMatch != null) {
+                    return resolveUrl(baseUrl, urlMatch.groupValues[1])
+                }
+            }
+
+            val jsPatterns = listOf(
+                Regex("""window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
+                Regex("""location\.replace\(\s*['"]([^'"]+)['"]\s*\)""", RegexOption.IGNORE_CASE),
+                Regex("""location\.href\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+            )
+            for (pattern in jsPatterns) {
+                val match = pattern.find(html)
+                if (match != null) {
+                    return resolveUrl(baseUrl, match.groupValues[1])
+                }
+            }
+
+            val fgtMatch = Regex("""(https?://[^\s"'<>]+/fgtauth\?[0-9a-fA-F]+|/fgtauth\?[0-9a-fA-F]+)""")
+                .find(html)
+            if (fgtMatch != null) {
+                return resolveUrl(baseUrl, fgtMatch.groupValues[1])
+            }
+
+            return null
+        }
+
+        fun extractKeepAliveUrl(html: String, baseUrl: String): String? {
+            val match = Regex("""(https?://[^\s"'<>]+/keepalive\?[0-9a-fA-F]+|/keepalive\?[0-9a-fA-F]+)""")
+                .find(html) ?: return null
+            return resolveUrl(baseUrl, match.groupValues[1])
+        }
+
+        fun extractLogoutUrl(html: String, baseUrl: String): String? {
+            val match = Regex("""(https?://[^\s"'<>]+/logout\?[0-9a-fA-F]+|/logout\?[0-9a-fA-F]+)""")
+                .find(html) ?: return null
+            return resolveUrl(baseUrl, match.groupValues[1])
+        }
+
+        fun extractMagicFromUrl(url: String?): String? {
+            if (url.isNullOrBlank()) return null
+            val match = Regex("""\?([0-9a-fA-F]{6,})""").find(url)
+            return match?.groupValues?.getOrNull(1)
+        }
+
+        fun parseRemainingSeconds(html: String): Long? {
+            val hhMmSs = Regex("""\b(\d{1,2}):(\d{2}):(\d{2})\b""").find(html)
+            if (hhMmSs != null) {
+                val h = hhMmSs.groupValues[1].toLongOrNull() ?: return null
+                val m = hhMmSs.groupValues[2].toLongOrNull() ?: return null
+                val s = hhMmSs.groupValues[3].toLongOrNull() ?: return null
+                return h * 3600L + m * 60L + s
+            }
+            val jsSec = Regex("""(?:timeleft|countDownTime|timer)\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
+                .find(html)
+            return jsSec?.groupValues?.getOrNull(1)?.toLongOrNull()
+        }
+
+        private fun isAuthFailureBody(html: String): Boolean {
+            val lower = html.lowercase()
+            return (lower.contains("authentication failed") ||
+                lower.contains("invalid username") ||
+                lower.contains("invalid password") ||
+                lower.contains("permission denied") ||
+                lower.contains("account locked")) && !lower.contains("keepalive")
+        }
+
+        fun resolveUrl(baseUrl: String, relativeOrAbsolute: String): String {
+            val trimmed = relativeOrAbsolute.trim()
+            if (trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true)
+            ) {
+                return trimmed
+            }
+            val parsedBase = baseUrl.toHttpUrlOrNull() ?: return trimmed
+            return parsedBase.resolve(trimmed)?.toString() ?: trimmed
+        }
+
+        private fun originOf(url: String): String {
+            val parsed = url.toHttpUrlOrNull() ?: return portalBaseFallback(url)
+            val defaultPort = (parsed.scheme == "http" && parsed.port == 80) ||
+                (parsed.scheme == "https" && parsed.port == 443)
+            return if (defaultPort) {
+                "${parsed.scheme}://${parsed.host}"
+            } else {
+                "${parsed.scheme}://${parsed.host}:${parsed.port}"
+            }
+        }
+
+        private fun portalBaseFallback(url: String): String {
+            val idx = url.indexOf('/', startIndex = 8)
+            return if (idx > 0) url.substring(0, idx) else url
+        }
+    }
+}
