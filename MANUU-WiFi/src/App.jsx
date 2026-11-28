@@ -67,8 +67,8 @@ const HOW_TO_USE_CARDS = [
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.3.4',
-    versionCode: 26,
+    version: '1.3.5',
+    versionCode: 27,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -76,7 +76,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Wider Help & Developer cards with LinkedIn logo button and cleaner crisp borders across Android and web.'
+    'Updated Help card styling with 2dp/2px crisp corners and left accent across Android and web.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
