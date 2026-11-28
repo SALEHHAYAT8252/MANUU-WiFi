@@ -41,10 +41,10 @@ class FortiGateClient(
 
     private val client: OkHttpClient by lazy {
         val builder = OkHttpClient.Builder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
-            .writeTimeout(4, TimeUnit.SECONDS)
-            .callTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(2500, TimeUnit.MILLISECONDS)
+            .writeTimeout(2500, TimeUnit.MILLISECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
 
@@ -397,10 +397,10 @@ class FortiGateClient(
         private const val MAX_REDIRECT_HOPS = 4
         private const val THREE_HOURS_SECONDS = 3L * 60L * 60L
 
-        // IP-first probe skips DNS completely when unauthenticated on campus Wi-Fi.
+        // Standard captive portal check first for fastest FortiGate interception.
         private val PROBE_URLS = listOf(
-            "http://1.1.1.1/",
             "http://connectivitycheck.gstatic.com/generate_204",
+            "http://1.1.1.1/",
             "http://neverssl.com/"
         )
 

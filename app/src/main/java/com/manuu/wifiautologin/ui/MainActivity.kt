@@ -49,11 +49,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val notificationPermLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
+    private val startupPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
-        dispatchStart(pendingForceReconnect)
+        WifiAuthController.evaluateWifiHealthAsync(this, force = true)
+        if (pendingStartAfterPermission) {
+            pendingStartAfterPermission = false
+            dispatchStart(pendingForceReconnect)
+        }
     }
+
+    private var pendingStartAfterPermission: Boolean = false
 
     private val locationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -86,6 +92,10 @@ class MainActivity : AppCompatActivity() {
         populateSavedInputs()
         wireButtons()
         observeAuthState()
+        if (!prefs.hasPromptedStartupPermissions) {
+            prefs.hasPromptedStartupPermissions = true
+            requestMissingStartupPermissions(startAfter = false, includeLocation = true)
+        }
     }
 
     private var isImeAnimating = false
@@ -447,17 +457,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestNotifyPermissionAndStart(reconnect: Boolean) {
         pendingForceReconnect = reconnect
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                return
-            }
+        if (requestMissingStartupPermissions(startAfter = true, includeLocation = false)) {
+            return
         }
         dispatchStart(reconnect)
+    }
+
+    private fun requestMissingStartupPermissions(startAfter: Boolean, includeLocation: Boolean): Boolean {
+        val needed = mutableListOf<String>()
+        if (includeLocation &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (needed.isEmpty()) return false
+        pendingStartAfterPermission = startAfter
+        startupPermissionsLauncher.launch(needed.toTypedArray())
+        return true
     }
 
     private fun dispatchStart(reconnect: Boolean) {
@@ -497,6 +520,11 @@ class MainActivity : AppCompatActivity() {
                 if (ui.isLowSignal) R.color.brand_red else R.color.text_secondary
             )
         )
+        binding.btnSelectWifi.text = if (ui.strongerSuggestion != null) {
+            "Switch Wi-Fi"
+        } else {
+            getString(R.string.btn_select_wifi)
+        }
 
         val isConnectedOrConnecting =
             ui.state == SecurePrefs.STATE_ACTIVE || ui.state == SecurePrefs.STATE_WORKING

@@ -29,7 +29,7 @@ object WifiAuthController {
         val statusText: String = "Stopped",
         val serviceEnabled: Boolean = false,
         val expiresAtMs: Long = 0L,
-        val wifiSignalText: String = "Tap Select Wi-Fi to scan",
+        val wifiSignalText: String = "Checking Wi-Fi...",
         val isLowSignal: Boolean = false,
         val strongerSuggestion: WifiScannerHelper.ScannedWifiNetwork? = null
     )
@@ -38,6 +38,7 @@ object WifiAuthController {
     private val mutex = Mutex()
     private var activeCheckJob: Job? = null
     private var lastSignalScanAtMs: Long = 0L
+    private var lastCheckStartAtMs: Long = 0L
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -87,7 +88,7 @@ object WifiAuthController {
         publish(appContext, SecurePrefs.STATE_WORKING, "Connecting...", true, prefs.sessionExpiresAtTimestamp)
 
         scheduleBackgroundKeepers(appContext)
-        triggerAsyncCheck(appContext, delayMs = 0L)
+        triggerAsyncCheck(appContext, delayMs = 0L, silentIfActive = false)
     }
 
     fun forceReconnectWithNewCredentials(context: Context) {
@@ -115,7 +116,7 @@ object WifiAuthController {
                     FortiGateClient(wifiNetwork, SecurePrefs.PORTAL_BASE_URL)
                         .logout(oldLogoutUrl, oldKeepAliveUrl)
                 }
-                runCheckBlocking(appContext)
+                runCheckBlocking(appContext, silentIfActive = false)
             } catch (_: Throwable) {
             }
         }
@@ -146,24 +147,33 @@ object WifiAuthController {
         }
     }
 
-    fun triggerAsyncCheck(context: Context, delayMs: Long = 0L) {
+    fun triggerAsyncCheck(
+        context: Context,
+        delayMs: Long = 0L,
+        silentIfActive: Boolean = true
+    ) {
         val appContext = context.applicationContext
-        activeCheckJob?.cancel()
+        val now = System.currentTimeMillis()
+        // Never cancel an active check or double-trigger within 2.5 seconds.
+        if (mutex.isLocked || (activeCheckJob?.isActive == true && now - lastCheckStartAtMs < 2500L)) {
+            return
+        }
+        lastCheckStartAtMs = now
         activeCheckJob = scope.launch {
             try {
                 if (delayMs > 0L) {
                     kotlinx.coroutines.delay(delayMs)
                 }
-                runCheckBlocking(appContext)
+                runCheckBlocking(appContext, silentIfActive = silentIfActive)
             } catch (_: Throwable) {
             }
         }
     }
 
-    fun evaluateWifiHealthAsync(context: Context) {
+    fun evaluateWifiHealthAsync(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
         val now = System.currentTimeMillis()
-        if (now - lastSignalScanAtMs < 20_000L) return
+        if (!force && now - lastSignalScanAtMs < 15_000L) return
         lastSignalScanAtMs = now
 
         scope.launch {
@@ -172,14 +182,21 @@ object WifiAuthController {
                 val current = WifiScannerHelper.getCurrentWifiStatus(appContext)
                 var stronger: WifiScannerHelper.ScannedWifiNetwork? = null
                 val onCampusWifi = current != null && prefs.isKnownOrManuuSsid(current.ssid)
-                if (onCampusWifi && current!!.isLowSignal && WifiScannerHelper.hasLocationPermission(appContext)) {
-                    stronger = WifiScannerHelper.findStrongerAlternative(
+                if (onCampusWifi && WifiScannerHelper.hasLocationPermission(appContext)) {
+                    val scanned = WifiScannerHelper.scanAvailableNetworks(appContext, triggerNewScan = true)
+                    WifiScannerHelper.registerPrioritizedCampusSuggestions(
                         appContext,
-                        current
+                        scanned
                     ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
-                    if (stronger != null) {
-                        // Only auto-suggest/switch between verified MANUU campus Wi-Fi networks.
-                        WifiScannerHelper.requestSwitchToNetwork(appContext, stronger)
+
+                    if (current!!.isLowSignal || current.frequencyMhz < 4900) {
+                        stronger = WifiScannerHelper.findStrongerAlternative(
+                            appContext,
+                            current
+                        ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
+                        if (stronger != null) {
+                            WifiScannerHelper.requestSwitchToNetwork(appContext, stronger)
+                        }
                     }
                 }
                 val signalInfo = buildSignalSummary(appContext, stronger)
@@ -194,7 +211,7 @@ object WifiAuthController {
         }
     }
 
-    suspend fun runCheckBlocking(context: Context) {
+    suspend fun runCheckBlocking(context: Context, silentIfActive: Boolean = false) {
         val appContext = context.applicationContext
         mutex.withLock {
             try {
@@ -213,13 +230,15 @@ object WifiAuthController {
                     return
                 }
 
-                publish(
-                    appContext,
-                    SecurePrefs.STATE_WORKING,
-                    "Connecting...",
-                    true,
-                    prefs.sessionExpiresAtTimestamp
-                )
+                if (!silentIfActive || _uiState.value.state != SecurePrefs.STATE_ACTIVE) {
+                    publish(
+                        appContext,
+                        SecurePrefs.STATE_WORKING,
+                        "Connecting...",
+                        true,
+                        prefs.sessionExpiresAtTimestamp
+                    )
+                }
 
                 val client = FortiGateClient(
                     wifiNetwork = wifiNetwork,
@@ -247,6 +266,7 @@ object WifiAuthController {
                         prefs.lastKeepAliveTimestamp = now
                         val expires = now + (outcome.remainingSeconds ?: (3L * 3600L)) * 1000L
                         publish(appContext, SecurePrefs.STATE_ACTIVE, "Connected", true, expires)
+                        evaluateWifiHealthAsync(appContext, force = true)
                     }
 
                     is FortiGateClient.AuthOutcome.AlreadyOnline -> {
@@ -293,8 +313,8 @@ object WifiAuthController {
             ?: return "No Wi-Fi connected" to false
 
         val base = "${current.ssid} • ${current.bandLabel} • ${current.rssi} dBm (${current.qualityLabel})"
-        return if (current.isLowSignal && stronger != null) {
-            "$base — Better: ${stronger.ssid} (${stronger.bandLabel})" to true
+        return if (stronger != null) {
+            "$base — Tap to switch: ${stronger.ssid} (${stronger.bandLabel})" to true
         } else {
             base to current.isLowSignal
         }

@@ -21,7 +21,7 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.1.6',
+    version: '1.1.7',
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -385,7 +385,7 @@ export default function App() {
                 placeholder={
                   feedbackType === 'issue'
                     ? 'Mention your phone/laptop model, room/hostel, and what problem happened...'
-                    : 'Write how well MANUU WiFi works in your room or any suggestion...'
+                    : 'Write how well App working'
                 }
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}

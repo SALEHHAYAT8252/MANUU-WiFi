@@ -48,9 +48,11 @@ class WifiKeepAliveService : Service() {
     private var wifiBroadcastReceiver: BroadcastReceiver? = null
     private var lastLinkSignature: String? = null
     private var lastBssid: String? = null
+    private var createdAtMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
+        createdAtMs = System.currentTimeMillis()
         prefs = SecurePrefs(this)
         createNotificationChannel()
         registerWifiCallback()
@@ -145,8 +147,10 @@ class WifiKeepAliveService : Service() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 if (!prefs.serviceEnabled) return
+                // Ignore the immediate callback fired right when service registers.
+                if (System.currentTimeMillis() - createdAtMs < 3000L) return
                 WifiAuthController.credentialsRejected = false
-                WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 600L)
+                WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 300L)
                 WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
             }
 

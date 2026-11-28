@@ -38,13 +38,13 @@ object WifiScannerHelper {
             }
 
         val isLowSignal: Boolean
-            get() = rssi in -120..-76
+            get() = rssi in -120..-72
 
         val qualityLabel: String
             get() = when {
                 rssi == -127 || rssi == 0 -> "Unknown"
-                rssi >= -65 -> "Strong"
-                rssi >= -75 -> "Good"
+                rssi >= -62 -> "Strong"
+                rssi >= -71 -> "Good"
                 else -> "Low"
             }
     }
@@ -175,15 +175,46 @@ object WifiScannerHelper {
         val scanned = scanAvailableNetworks(context, triggerNewScan = true)
         if (scanned.isEmpty()) return null
 
-        val best = scanned.firstOrNull { candidate ->
+        registerPrioritizedCampusSuggestions(context, scanned, isCampusSsid)
+
+        return scanned.firstOrNull { candidate ->
             isCampusSsid(candidate.ssid) &&
                 candidate.isOpenNetwork &&
-                candidate.rssi >= -72 &&
+                candidate.rssi >= -68 &&
                 (candidate.ssid != current.ssid ||
                     (candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900)) &&
-                candidate.score >= (current.rssi + 10)
+                (candidate.score >= (current.rssi + 8) ||
+                    (candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900 && candidate.rssi >= -68))
         }
-        return best
+    }
+
+    @SuppressLint("MissingPermission")
+    fun registerPrioritizedCampusSuggestions(
+        context: Context,
+        scanned: List<ScannedWifiNetwork>,
+        isCampusSsid: (String) -> Boolean
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val appContext = context.applicationContext
+        val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        val campusNetworks = scanned
+            .filter { isCampusSsid(it.ssid) && it.isOpenNetwork }
+            .sortedByDescending { it.score }
+            .take(5)
+        if (campusNetworks.isEmpty()) return
+
+        try {
+            val suggestions = campusNetworks.mapIndexed { idx, net ->
+                WifiNetworkSuggestion.Builder()
+                    .setSsid(net.ssid)
+                    .setPriority((100 - idx * 10).coerceAtLeast(10))
+                    .setIsAppInteractionRequired(false)
+                    .build()
+            }
+            wm.removeNetworkSuggestions(emptyList())
+            wm.addNetworkSuggestions(suggestions)
+        } catch (_: Throwable) {
+        }
     }
 
     /**

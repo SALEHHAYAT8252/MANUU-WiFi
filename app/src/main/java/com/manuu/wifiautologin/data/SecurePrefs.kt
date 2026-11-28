@@ -52,6 +52,12 @@ class SecurePrefs(context: Context) {
             statePrefs.edit().putBoolean(KEY_SERVICE_ENABLED, value).apply()
         }
 
+    var hasPromptedStartupPermissions: Boolean
+        get() = statePrefs.getBoolean(KEY_PROMPTED_PERMS, false)
+        set(value) {
+            statePrefs.edit().putBoolean(KEY_PROMPTED_PERMS, value).apply()
+        }
+
     var keepAliveUrl: String?
         get() = statePrefs.getString(KEY_KEEPALIVE_URL, null)
         set(value) {
@@ -147,5 +153,6 @@ class SecurePrefs(context: Context) {
         private const val KEY_SESSION_EXPIRES_TS = "session_expires_ts"
         private const val KEY_LAST_MAGIC = "last_magic"
         private const val KEY_KNOWN_CAMPUS_SSIDS = "known_campus_ssids"
+        private const val KEY_PROMPTED_PERMS = "prompted_startup_perms"
     }
 }
