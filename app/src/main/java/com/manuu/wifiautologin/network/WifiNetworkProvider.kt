@@ -33,4 +33,28 @@ object WifiNetworkProvider {
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
+
+    fun isWifiValidated(context: Context, network: Network?): Boolean {
+        if (network == null) return false
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    /**
+     * Tells Android ConnectivityService that captive portal login on [wifiNetwork] succeeded
+     * so the OS re-probes Wi-Fi and promotes Wi-Fi over Mobile Data system-wide.
+     * When Wi-Fi later disconnects, Android automatically reverts to Mobile Data.
+     */
+    @Suppress("DEPRECATION")
+    fun reportWifiConnected(context: Context, wifiNetwork: Network?) {
+        if (wifiNetwork == null) return
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+        try {
+            cm.reportNetworkConnectivity(wifiNetwork, true)
+        } catch (_: Throwable) {
+        }
+    }
 }

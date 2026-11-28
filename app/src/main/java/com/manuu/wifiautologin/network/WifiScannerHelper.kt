@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.MacAddress
 import android.net.NetworkCapabilities
@@ -16,6 +17,7 @@ import android.net.wifi.WifiNetworkSuggestion
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 
 /**
  * Inspects current Wi-Fi band/signal quality, scans nearby APs, ranks high-frequency (5 GHz)
@@ -28,6 +30,16 @@ object WifiScannerHelper {
 
     @Volatile
     private var lastSuggestedKey: String = ""
+
+    @Volatile
+    private var cachedScanList: List<ScannedWifiNetwork> = emptyList()
+
+    @Volatile
+    private var cachedScanTimeMs: Long = 0L
+
+    @Volatile
+    var suggestionsDisallowedByOs: Boolean = false
+        private set
 
     data class CurrentWifiStatus(
         val ssid: String,
@@ -162,6 +174,26 @@ object WifiScannerHelper {
         )
     }
 
+    fun isLocationServicesEnabled(context: Context): Boolean {
+        val lm = context.applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return true
+        return try {
+            LocationManagerCompat.isLocationEnabled(lm)
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    fun openLocationSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
     fun scanAvailableNetworks(context: Context, triggerNewScan: Boolean = true): List<ScannedWifiNetwork> {
@@ -185,22 +217,39 @@ object WifiScannerHelper {
         // Keep strongest / highest-frequency AP per SSID so user sees clean ranked options.
         val bestBySsid = linkedMapOf<String, ScannedWifiNetwork>()
         for (sr in results) {
-            val ssid = sr.SSID?.trim().orEmpty()
-            if (ssid.isEmpty()) continue
+            val rawSsid = sr.SSID?.trim().orEmpty().ifBlank {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    sr.wifiSsid?.toString()?.removePrefix("\"")?.removeSuffix("\"").orEmpty().trim()
+                } else {
+                    ""
+                }
+            }
+            if (rawSsid.isEmpty()) continue
             val candidate = ScannedWifiNetwork(
-                ssid = ssid,
+                ssid = rawSsid,
                 bssid = sr.BSSID.orEmpty(),
                 rssi = sr.level,
                 frequencyMhz = sr.frequency,
                 capabilities = sr.capabilities.orEmpty()
             )
-            val existing = bestBySsid[ssid]
+            val existing = bestBySsid[rawSsid]
             if (existing == null || candidate.score > existing.score) {
-                bestBySsid[ssid] = candidate
+                bestBySsid[rawSsid] = candidate
             }
         }
 
-        return bestBySsid.values.sortedByDescending { it.score }
+        val sorted = bestBySsid.values.sortedByDescending { it.score }
+        val now = System.currentTimeMillis()
+        if (sorted.isNotEmpty()) {
+            cachedScanList = sorted
+            cachedScanTimeMs = now
+            return sorted
+        }
+        // If OS transiently throttles scanResults while Wi-Fi is ON, serve brief 20s cache instead of empty.
+        if (isWifiEnabled(appContext) && now - cachedScanTimeMs <= 20_000L && cachedScanList.isNotEmpty()) {
+            return cachedScanList
+        }
+        return emptyList()
     }
 
     /**
@@ -306,7 +355,10 @@ object WifiScannerHelper {
             wm.removeNetworkSuggestions(emptyList())
             val status = wm.addNetworkSuggestions(suggestions)
             if (status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS) {
+                suggestionsDisallowedByOs = false
                 lastSuggestedKey = key
+            } else if (status == WifiManager.STATUS_NETWORK_SUGGESTIONS_ERROR_APP_DISALLOWED) {
+                suggestionsDisallowedByOs = true
             }
         } catch (_: Throwable) {
         }
@@ -412,6 +464,8 @@ object WifiScannerHelper {
                     val cfg = WifiConfiguration().apply {
                         SSID = "\"${target.ssid}\""
                         allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
+                        status = WifiConfiguration.Status.ENABLED
+                        priority = 100
                     }
                     val netId = wm.addNetwork(cfg)
                     if (netId != -1) {

@@ -1,5 +1,6 @@
 package com.manuu.wifiautologin.service
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -18,7 +19,9 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.manuu.wifiautologin.R
 import com.manuu.wifiautologin.data.SecurePrefs
 import com.manuu.wifiautologin.network.WifiNetworkProvider
@@ -86,6 +89,35 @@ class WifiKeepAliveService : Service() {
         enterForegroundSafely(prefs.lastStatus.ifBlank { "Connected" })
         restartPeriodicLoop()
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (prefs.serviceEnabled && prefs.hasCredentials()) {
+            try {
+                val restartIntent = Intent(applicationContext, WifiKeepAliveService::class.java)
+                    .setAction(ACTION_START)
+                val pending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    PendingIntent.getForegroundService(
+                        applicationContext,
+                        99,
+                        restartIntent,
+                        PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                } else {
+                    PendingIntent.getService(
+                        applicationContext,
+                        99,
+                        restartIntent,
+                        PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                }
+                val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                am?.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 1000L, pending)
+                ContextCompat.startForegroundService(applicationContext, restartIntent)
+            } catch (_: Throwable) {
+            }
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -181,8 +213,14 @@ class WifiKeepAliveService : Service() {
                 val hasCaptive = networkCapabilities.hasCapability(
                     NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL
                 )
+                val validated = networkCapabilities.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_VALIDATED
+                )
                 if (hasCaptive && !WifiAuthController.credentialsRejected) {
-                    WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 300L)
+                    WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 200L)
+                } else if (!validated && WifiAuthController.uiState.value.state == SecurePrefs.STATE_ACTIVE) {
+                    // Promote Wi-Fi over Mobile Data so other apps stop routing via cellular.
+                    WifiNetworkProvider.reportWifiConnected(this@WifiKeepAliveService, network)
                 }
                 checkForBssidRoam()
             }
@@ -236,8 +274,10 @@ class WifiKeepAliveService : Service() {
             WifiScannerHelper.triggerWifiScanIfPermitted(this@WifiKeepAliveService, minIntervalMs = 500L)
             WifiAuthController.handleWifiDisconnected(this@WifiKeepAliveService)
 
-            val retryDelaysMs = longArrayOf(1200L, 2000L, 3000L, 5000L, 8000L)
-            for (waitMs in retryDelaysMs) {
+            var cycles = 0
+            while (isActive && prefs.serviceEnabled) {
+                val waitMs = if (cycles < 12) 2500L else 6000L
+                cycles++
                 delay(waitMs)
                 if (!isActive || !prefs.serviceEnabled) return@launch
                 if (!WifiScannerHelper.isWifiEnabled(this@WifiKeepAliveService)) {
@@ -245,7 +285,7 @@ class WifiKeepAliveService : Service() {
                     return@launch
                 }
                 if (WifiNetworkProvider.findActiveWifiNetwork(this@WifiKeepAliveService) != null) return@launch
-                WifiScannerHelper.triggerWifiScanIfPermitted(this@WifiKeepAliveService, minIntervalMs = 1000L)
+                WifiScannerHelper.triggerWifiScanIfPermitted(this@WifiKeepAliveService, minIntervalMs = 2000L)
                 WifiAuthController.onDisconnectedScanAvailable(this@WifiKeepAliveService)
             }
         }

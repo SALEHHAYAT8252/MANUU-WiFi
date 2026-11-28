@@ -1,7 +1,7 @@
 {
-  "versionCode": 17,
-  "versionName": "1.2.5",
+  "versionCode": 18,
+  "versionName": "1.2.6",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
   "windowsUrl": "https://manuuwifi.vercel.app/MANUU-WiFi-Windows.zip",
-  "notes": "Removed Switch/Keep Current & Select popups and extended silent automatic high-speed Wi-Fi selection."
+  "notes": "Fixed session persistence on close/reopen, stopped timer resets, forced OS Wi-Fi validation over Mobile Data, and added GPS location check + continuous AP scanning."
 }

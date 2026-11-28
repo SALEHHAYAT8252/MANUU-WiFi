@@ -2,6 +2,7 @@ package com.manuu.wifiautologin.service
 
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.ContextCompat
 import com.manuu.wifiautologin.data.SecurePrefs
 import com.manuu.wifiautologin.network.FortiGateClient
 import com.manuu.wifiautologin.network.WifiNetworkProvider
@@ -79,6 +80,44 @@ object WifiAuthController {
             strongerSuggestion = if (!wifiEnabled) null else _uiState.value.strongerSuggestion,
             isWifiEnabled = wifiEnabled
         )
+    }
+
+    fun syncWifiPowerOnResume(context: Context) {
+        val appContext = context.applicationContext
+        val prefs = SecurePrefs(appContext)
+        val wifiEnabled = WifiScannerHelper.isWifiEnabled(appContext)
+        if (!wifiEnabled) {
+            onWifiPowerChanged(appContext, false)
+            return
+        }
+
+        val cur = _uiState.value
+        if (!cur.isWifiEnabled) {
+            onWifiPowerChanged(appContext, true)
+            return
+        }
+
+        if (prefs.serviceEnabled && prefs.hasCredentials()) {
+            scheduleBackgroundKeepers(appContext)
+            val now = System.currentTimeMillis()
+            if (cur.state == SecurePrefs.STATE_ACTIVE && prefs.sessionExpiresAtTimestamp > now) {
+                val wifiNet = WifiNetworkProvider.findActiveWifiNetwork(appContext)
+                if (wifiNet != null && !WifiNetworkProvider.isWifiValidated(appContext, wifiNet)) {
+                    WifiNetworkProvider.reportWifiConnected(appContext, wifiNet)
+                }
+                evaluateWifiHealthAsync(appContext)
+                if (now - prefs.lastKeepAliveTimestamp > 90_000L) {
+                    triggerAsyncCheck(appContext, delayMs = 0L, silentIfActive = true)
+                }
+            } else if (cur.state != SecurePrefs.STATE_WORKING) {
+                triggerAsyncCheck(appContext, delayMs = 0L, silentIfActive = true)
+                evaluateWifiHealthAsync(appContext, force = true)
+            } else {
+                evaluateWifiHealthAsync(appContext)
+            }
+        } else {
+            evaluateWifiHealthAsync(appContext)
+        }
     }
 
     fun onWifiPowerChanged(context: Context, enabled: Boolean) {
@@ -387,9 +426,17 @@ object WifiAuthController {
                     }
                 }
                 val signalInfo = buildSignalSummary(appContext, stronger)
+                val finalSignalText = if (current != null &&
+                    WifiScannerHelper.hasLocationPermission(appContext) &&
+                    !WifiScannerHelper.isLocationServicesEnabled(appContext)
+                ) {
+                    "${current.ssid} • ${current.bandLabel} — Turn ON Phone GPS/Location to scan nearby Wi-Fi"
+                } else {
+                    signalInfo.first
+                }
                 _uiState.update { cur ->
                     cur.copy(
-                        wifiSignalText = signalInfo.first,
+                        wifiSignalText = finalSignalText,
                         isLowSignal = onCampusWifi && signalInfo.second,
                         strongerSuggestion = stronger,
                         isWifiEnabled = true
@@ -499,21 +546,29 @@ object WifiAuthController {
                 when (outcome) {
                     is FortiGateClient.AuthOutcome.Authenticated -> {
                         credentialsRejected = false
+                        WifiNetworkProvider.reportWifiConnected(appContext, wifiNetwork)
                         WifiScannerHelper.getCurrentWifiStatus(appContext)?.ssid?.let { ssid ->
                             prefs.addKnownCampusSsid(ssid)
                         }
                         val now = System.currentTimeMillis()
+                        val prevExpiry = prefs.sessionExpiresAtTimestamp
+                        val sameMagic = outcome.magicToken.isNullOrBlank() || outcome.magicToken == prefs.lastMagicToken
                         if (!outcome.keepAliveUrl.isNullOrBlank()) prefs.keepAliveUrl = outcome.keepAliveUrl
                         if (!outcome.logoutUrl.isNullOrBlank()) prefs.logoutUrl = outcome.logoutUrl
                         if (!outcome.magicToken.isNullOrBlank()) prefs.lastMagicToken = outcome.magicToken
                         prefs.lastKeepAliveTimestamp = now
-                        val expires = now + (outcome.remainingSeconds ?: (3L * 3600L)) * 1000L
+                        val expires = when {
+                            outcome.remainingSeconds != null -> now + outcome.remainingSeconds * 1000L
+                            prevExpiry > now + 60_000L && sameMagic -> prevExpiry
+                            else -> now + SecurePrefs.THREE_HOURS_MS
+                        }
                         publish(appContext, SecurePrefs.STATE_ACTIVE, "Connected", true, expires)
                         evaluateWifiHealthAsync(appContext, force = true)
                     }
 
                     is FortiGateClient.AuthOutcome.AlreadyOnline -> {
                         credentialsRejected = false
+                        WifiNetworkProvider.reportWifiConnected(appContext, wifiNetwork)
                         WifiScannerHelper.getCurrentWifiStatus(appContext)?.ssid?.let { ssid ->
                             if (ssid.contains("manuu", ignoreCase = true) || !prefs.keepAliveUrl.isNullOrBlank()) {
                                 prefs.addKnownCampusSsid(ssid)
@@ -588,7 +643,10 @@ object WifiAuthController {
         } catch (_: Throwable) {
         }
         try {
-            appContext.startService(Intent(appContext, WifiKeepAliveService::class.java))
+            ContextCompat.startForegroundService(
+                appContext,
+                Intent(appContext, WifiKeepAliveService::class.java)
+            )
         } catch (_: Throwable) {
         }
     }

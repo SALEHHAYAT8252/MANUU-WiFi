@@ -237,7 +237,7 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         clearInputFocusOnly()
         registerWifiPowerReceiver()
-        WifiAuthController.onWifiPowerChanged(this, WifiScannerHelper.isWifiEnabled(this))
+        WifiAuthController.syncWifiPowerOnResume(this)
         uiHandler.post(countdownRunnable)
         checkForUpdatesIfOnline()
     }
@@ -421,20 +421,57 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showWifiPickerDialog() {
-        val current = WifiScannerHelper.getCurrentWifiStatus(this)
-        val networks = WifiScannerHelper.scanAvailableNetworks(this, triggerNewScan = true)
-
-        if (networks.isEmpty()) {
+        if (!WifiScannerHelper.isLocationServicesEnabled(this)) {
             MaterialAlertDialogBuilder(this)
-                .setTitle("Available Wi-Fi Networks")
-                .setMessage("No scan results yet (Android throttles scans or GPS/Location is off). You can open the system Wi-Fi switcher directly.")
-                .setPositiveButton("Open System Wi-Fi") { _, _ ->
+                .setTitle("Turn On Location (GPS)")
+                .setMessage("Android hides available Wi-Fi scan results while Device Location (GPS) is OFF. Turn on Location to scan nearby high-speed Wi-Fi points.")
+                .setPositiveButton("Turn On Location") { _, _ ->
+                    WifiScannerHelper.openLocationSettings(this)
+                }
+                .setNeutralButton("System Wi-Fi") { _, _ ->
                     WifiScannerHelper.openSystemWifiPicker(this)
                 }
-                .setNegativeButton("Close", null)
+                .setNegativeButton("Cancel", null)
                 .show()
             return
         }
+
+        val current = WifiScannerHelper.getCurrentWifiStatus(this)
+        val initialNetworks = WifiScannerHelper.scanAvailableNetworks(this, triggerNewScan = true)
+        if (initialNetworks.isNotEmpty()) {
+            presentWifiPickerList(initialNetworks, current)
+            return
+        }
+
+        // Wait briefly (~2s) for an async hardware scan after Wi-Fi turns ON before reporting empty.
+        Toast.makeText(this, "Scanning available Wi-Fi points...", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            var scannedNetworks = emptyList<WifiScannerHelper.ScannedWifiNetwork>()
+            for (i in 0 until 4) {
+                kotlinx.coroutines.delay(500L)
+                scannedNetworks = WifiScannerHelper.scanAvailableNetworks(this@MainActivity, triggerNewScan = false)
+                if (scannedNetworks.isNotEmpty()) break
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (scannedNetworks.isEmpty()) {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle("Available Wi-Fi Networks")
+                    .setMessage("Android throttled background Wi-Fi scanning right now. You can select Wi-Fi in the system Wi-Fi panel.")
+                    .setPositiveButton("Open System Wi-Fi") { _, _ ->
+                        WifiScannerHelper.openSystemWifiPicker(this@MainActivity)
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            } else {
+                presentWifiPickerList(scannedNetworks, WifiScannerHelper.getCurrentWifiStatus(this@MainActivity))
+            }
+        }
+    }
+
+    private fun presentWifiPickerList(
+        networks: List<WifiScannerHelper.ScannedWifiNetwork>,
+        current: WifiScannerHelper.CurrentWifiStatus?
+    ) {
 
         val labels = networks.map { net ->
             val currentMark = if (current != null && current.ssid == net.ssid) " [Current]" else ""
