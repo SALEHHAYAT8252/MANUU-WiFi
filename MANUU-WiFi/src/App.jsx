@@ -21,8 +21,8 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.2.7',
-    versionCode: 19,
+    version: '1.2.8',
+    versionCode: 20,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +30,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Verified real DNS/YouTube internet after FortiGate login (stopped false 1.1.1.1 Online), blocked sticky Wi-Fi broadcasts resetting timer/spinner, and extended scan cache to 2 min.'
+    'Fixed Wi-Fi speed drops by eliminating background scan storms and suggestion churn while actively connected, preserving 100% actual Wi-Fi throughput.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');

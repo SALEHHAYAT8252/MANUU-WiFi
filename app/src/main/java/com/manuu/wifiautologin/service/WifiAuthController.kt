@@ -356,6 +356,27 @@ object WifiAuthController {
         }
     }
 
+    fun refreshSignalLabelOnly(context: Context) {
+        val appContext = context.applicationContext
+        if (!WifiScannerHelper.isWifiEnabled(appContext)) return
+        val current = WifiScannerHelper.getCurrentWifiStatus(appContext) ?: return
+        val signalInfo = buildSignalSummary(appContext, _uiState.value.strongerSuggestion)
+        val text = when {
+            !WifiScannerHelper.hasLocationPermission(appContext) ->
+                "${current.ssid} • ${current.bandLabel} — Tap Select Wi-Fi → Allow Location to scan APs"
+            !WifiScannerHelper.isLocationServicesEnabled(appContext) ->
+                "${current.ssid} • ${current.bandLabel} — Turn ON Phone GPS/Location to scan nearby Wi-Fi"
+            else -> signalInfo.first
+        }
+        _uiState.update { cur ->
+            cur.copy(
+                wifiSignalText = text,
+                isLowSignal = signalInfo.second,
+                isWifiEnabled = true
+            )
+        }
+    }
+
     fun evaluateWifiHealthAsync(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
         if (!WifiScannerHelper.isWifiEnabled(appContext)) {
@@ -363,15 +384,14 @@ object WifiAuthController {
             return
         }
         val quickCurrent = WifiScannerHelper.getCurrentWifiStatus(appContext)
-        val minIntervalMs = if (quickCurrent != null &&
-            (quickCurrent.isLowSignal || quickCurrent.frequencyMhz < 4900 || quickCurrent.linkSpeedMbps in 1..45)
-        ) {
-            4_000L
-        } else {
-            15_000L
-        }
+        // Throttle radio-heavy operations: 30s on weak/stalled Wi-Fi, 120s on healthy connected Wi-Fi so full bandwidth stays 100% intact.
+        val isGenWeak = quickCurrent != null && (quickCurrent.rssi in -120..-74 || quickCurrent.linkSpeedMbps in 1..15)
+        val minIntervalMs = if (isGenWeak) 30_000L else 120_000L
         val now = System.currentTimeMillis()
-        if (!force && now - lastSignalScanAtMs < minIntervalMs) return
+        if (!force && now - lastSignalScanAtMs < minIntervalMs) {
+            if (quickCurrent != null) refreshSignalLabelOnly(appContext)
+            return
+        }
         lastSignalScanAtMs = now
 
         scope.launch {
@@ -399,7 +419,8 @@ object WifiAuthController {
                 val onCampusWifi = current != null && (prefs.isKnownOrManuuSsid(current.ssid) || isOpenCurrent)
 
                 if (onCampusWifi && WifiScannerHelper.hasLocationPermission(appContext)) {
-                    if (current!!.isLowSignal || current.frequencyMhz < 4900 || current.linkSpeedMbps in 1..45) {
+                    val genuinelyWeakNow = current!!.rssi in -120..-74 || current.linkSpeedMbps in 1..15
+                    if (genuinelyWeakNow) {
                         stronger = WifiScannerHelper.findStrongerAlternative(
                             context = appContext,
                             current = current,
@@ -411,23 +432,19 @@ object WifiAuthController {
                                 stronger,
                                 currentSsid = current.ssid
                             )
-                        } else {
-                            val scanned = WifiScannerHelper.scanAvailableNetworks(appContext, triggerNewScan = false)
+                        }
+                    } else {
+                        // Healthy active connection: read passive scan cache only (0 startScan() stalls) and keep suggestion table stable.
+                        val cached = WifiScannerHelper.scanAvailableNetworks(appContext, triggerNewScan = false)
+                        if (cached.isNotEmpty() || knownSsids.isNotEmpty()) {
                             WifiScannerHelper.registerPrioritizedCampusSuggestions(
                                 context = appContext,
-                                scanned = scanned,
+                                scanned = cached,
                                 fallbackKnownSsids = knownSsids,
+                                forceRefresh = false,
                                 isCampusSsid = { ssid -> prefs.isKnownOrManuuSsid(ssid) }
                             )
                         }
-                    } else {
-                        val scanned = WifiScannerHelper.scanAvailableNetworks(appContext, triggerNewScan = true)
-                        WifiScannerHelper.registerPrioritizedCampusSuggestions(
-                            context = appContext,
-                            scanned = scanned,
-                            fallbackKnownSsids = knownSsids,
-                            isCampusSsid = { ssid -> prefs.isKnownOrManuuSsid(ssid) }
-                        )
                     }
                 }
                 val signalInfo = buildSignalSummary(appContext, stronger)
@@ -437,12 +454,6 @@ object WifiAuthController {
                     current != null && !WifiScannerHelper.isLocationServicesEnabled(appContext) ->
                         "${current.ssid} • ${current.bandLabel} — Turn ON Phone GPS/Location to scan nearby Wi-Fi"
                     else -> signalInfo.first
-                }
-                if (current != null) {
-                    val activeNet = WifiNetworkProvider.findActiveWifiNetwork(appContext)
-                    if (activeNet != null && !WifiNetworkProvider.isWifiValidated(appContext, activeNet)) {
-                        WifiNetworkProvider.reportWifiConnected(appContext, activeNet)
-                    }
                 }
                 _uiState.update { cur ->
                     cur.copy(

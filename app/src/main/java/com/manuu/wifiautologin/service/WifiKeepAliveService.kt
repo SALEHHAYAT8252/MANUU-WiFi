@@ -55,6 +55,8 @@ class WifiKeepAliveService : Service() {
     private var lastBssid: String? = null
     private var lastSsid: String? = null
     private var createdAtMs: Long = 0L
+    private var lastConnectivityReportMs: Long = 0L
+    private var lastBssidCheckMs: Long = 0L
 
     @Volatile
     private var hadWifiOnCreate: Boolean = false
@@ -219,10 +221,17 @@ class WifiKeepAliveService : Service() {
                 if (hasCaptive && !WifiAuthController.credentialsRejected) {
                     WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 200L)
                 } else if (!validated && WifiAuthController.uiState.value.state == SecurePrefs.STATE_ACTIVE) {
-                    // Promote Wi-Fi over Mobile Data so other apps stop routing via cellular.
-                    WifiNetworkProvider.reportWifiConnected(this@WifiKeepAliveService, network)
+                    val now = System.currentTimeMillis()
+                    if (now - lastConnectivityReportMs >= 20_000L) {
+                        lastConnectivityReportMs = now
+                        WifiNetworkProvider.reportWifiConnected(this@WifiKeepAliveService, network)
+                    }
                 }
-                checkForBssidRoam()
+                val now = System.currentTimeMillis()
+                if (now - lastBssidCheckMs >= 2000L) {
+                    lastBssidCheckMs = now
+                    checkForBssidRoam()
+                }
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
@@ -326,13 +335,16 @@ class WifiKeepAliveService : Service() {
                             serviceScope.launch {
                                 WifiAuthController.onDisconnectedScanAvailable(this@WifiKeepAliveService)
                             }
-                        } else {
-                            WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
                         }
                     }
                     WifiManager.RSSI_CHANGED_ACTION -> {
                         if (!prefs.serviceEnabled) return
-                        WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
+                        val rssi = WifiScannerHelper.getCurrentWifiStatus(this@WifiKeepAliveService)?.rssi ?: 0
+                        if (rssi in -120..-74) {
+                            WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
+                        } else {
+                            WifiAuthController.refreshSignalLabelOnly(this@WifiKeepAliveService)
+                        }
                     }
                 }
             }

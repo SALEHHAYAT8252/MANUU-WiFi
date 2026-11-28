@@ -264,21 +264,18 @@ object WifiScannerHelper {
         isCampusSsid: (String) -> Boolean
     ): ScannedWifiNetwork? {
         if (!isCampusSsid(current.ssid) && !allowOpenCurrent) return null
+        // Never trigger a radio-stalling scan unless current connection is genuinely weak or stalled.
+        val isGenWeak = current.rssi in -120..-74 || current.linkSpeedMbps in 1..15
+        if (!isGenWeak) return null
+
         val scanned = scanAvailableNetworks(context, triggerNewScan = true)
         if (scanned.isEmpty()) return null
 
-        val currentIsSlowSpeed = current.linkSpeedMbps in 1..45
         val candidates = scanned.filter { candidate ->
             val eligibleNetwork = isCampusSsid(candidate.ssid) || candidate.isOpenNetwork
-            val differentTarget = candidate.ssid != current.ssid ||
-                (!candidate.bssid.equals(current.bssid, ignoreCase = true) &&
-                    candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900)
-            val clearlyFaster = candidate.rssi >= -72 && (
-                candidate.score >= (current.rssi + 6) ||
-                    (candidate.frequencyMhz >= 4900 && current.frequencyMhz < 4900) ||
-                    (currentIsSlowSpeed && candidate.rssi >= -68)
-                )
-            eligibleNetwork && differentTarget && clearlyFaster
+            val differentSsid = !candidate.ssid.equals(current.ssid, ignoreCase = true)
+            val clearlyFaster = candidate.rssi >= -62 && candidate.score >= (current.rssi + 12)
+            eligibleNetwork && differentSsid && clearlyFaster
         }
 
         return candidates
@@ -338,7 +335,8 @@ object WifiScannerHelper {
         val capped = prioritizedSsids.take(10)
         if (capped.isEmpty()) return
 
-        val key = capped.joinToString("|")
+        // Use stable sorted order for cache key so ±2 dBm RSSI noise never triggers removeNetworkSuggestions().
+        val key = capped.sorted().joinToString("|")
         if (!forceRefresh && key == lastSuggestedKey) return
 
         try {
@@ -421,6 +419,10 @@ object WifiScannerHelper {
                 // Secured networks require user confirmation in Android Wi-Fi panel if password isn't known.
                 return false
             }
+            if (target.ssid.equals(currentSsid, ignoreCase = true)) {
+                // Do not BSSID-pin or remove/re-add active SSID; let OS driver roam at full speed.
+                return false
+            }
             return try {
                 val builder = WifiNetworkSuggestion.Builder()
                     .setSsid(target.ssid)
@@ -429,16 +431,11 @@ object WifiScannerHelper {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     builder.setIsInitialAutojoinEnabled(true)
                 }
-                if (target.ssid == currentSsid && target.bssid.isNotBlank()) {
-                    try {
-                        builder.setBssid(MacAddress.fromString(target.bssid))
-                    } catch (_: Throwable) {
-                    }
-                }
                 wm.removeNetworkSuggestions(emptyList())
                 val status = wm.addNetworkSuggestions(listOf(builder.build()))
                 if (status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS) {
-                    lastSuggestedKey = "switch:${target.ssid}:${target.bssid}"
+                    suggestionsDisallowedByOs = false
+                    lastSuggestedKey = "switch:${target.ssid}"
                     true
                 } else {
                     false
