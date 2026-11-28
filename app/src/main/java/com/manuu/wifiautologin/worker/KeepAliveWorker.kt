@@ -30,7 +30,10 @@ class KeepAliveWorker(
             val request = PeriodicWorkRequestBuilder<KeepAliveWorker>(
                 SecurePrefs.AUTO_KEEPALIVE_MINUTES.toLong(),
                 TimeUnit.MINUTES
-            ).build()
+            )
+                // Keep WorkManager as a 2-hour background safety net instead of racing immediate login taps.
+                .setInitialDelay(SecurePrefs.AUTO_KEEPALIVE_MINUTES.toLong(), TimeUnit.MINUTES)
+                .build()
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 UNIQUE_WORK_NAME,

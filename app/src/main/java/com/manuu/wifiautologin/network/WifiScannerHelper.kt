@@ -22,6 +22,12 @@ import androidx.core.content.ContextCompat
  */
 object WifiScannerHelper {
 
+    @Volatile
+    private var lastScanTriggerMs: Long = 0L
+
+    @Volatile
+    private var lastSuggestedKey: String = ""
+
     data class CurrentWifiStatus(
         val ssid: String,
         val bssid: String,
@@ -175,7 +181,7 @@ object WifiScannerHelper {
         val scanned = scanAvailableNetworks(context, triggerNewScan = true)
         if (scanned.isEmpty()) return null
 
-        registerPrioritizedCampusSuggestions(context, scanned, isCampusSsid)
+        registerPrioritizedCampusSuggestions(context, scanned, isCampusSsid = isCampusSsid)
 
         return scanned.firstOrNull { candidate ->
             isCampusSsid(candidate.ssid) &&
@@ -188,62 +194,103 @@ object WifiScannerHelper {
         }
     }
 
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    fun triggerWifiScanIfPermitted(context: Context, minIntervalMs: Long = 4000L): Boolean {
+        val appContext = context.applicationContext
+        if (!hasLocationPermission(appContext)) return false
+        val now = System.currentTimeMillis()
+        if (now - lastScanTriggerMs < minIntervalMs) return false
+        lastScanTriggerMs = now
+        val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return false
+        return try {
+            wm.startScan()
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun registerPrioritizedCampusSuggestions(
         context: Context,
         scanned: List<ScannedWifiNetwork>,
+        fallbackKnownSsids: Set<String> = emptySet(),
+        forceRefresh: Boolean = false,
         isCampusSsid: (String) -> Boolean
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val appContext = context.applicationContext
         val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
-        val campusNetworks = scanned
+
+        val prioritizedSsids = linkedSetOf<String>()
+        scanned
             .filter { isCampusSsid(it.ssid) && it.isOpenNetwork }
             .sortedByDescending { it.score }
-            .take(5)
-        if (campusNetworks.isEmpty()) return
+            .forEach { prioritizedSsids.add(it.ssid) }
+
+        for (known in fallbackKnownSsids) {
+            val clean = known.trim()
+            if (clean.isNotBlank() && isCampusSsid(clean)) {
+                prioritizedSsids.add(clean)
+            }
+        }
+
+        val capped = prioritizedSsids.take(8)
+        if (capped.isEmpty()) return
+
+        val key = capped.joinToString("|")
+        if (!forceRefresh && key == lastSuggestedKey) return
 
         try {
-            val suggestions = campusNetworks.mapIndexed { idx, net ->
+            val suggestions = capped.mapIndexed { idx, ssid ->
                 WifiNetworkSuggestion.Builder()
-                    .setSsid(net.ssid)
+                    .setSsid(ssid)
                     .setPriority((100 - idx * 10).coerceAtLeast(10))
                     .setIsAppInteractionRequired(false)
                     .build()
             }
             wm.removeNetworkSuggestions(emptyList())
-            wm.addNetworkSuggestions(suggestions)
-            if (wm.isWifiEnabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                // On Android 7-9, auto-connect to strongest MANUU Wi-Fi if disconnected.
+            val status = wm.addNetworkSuggestions(suggestions)
+            if (status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS) {
+                lastSuggestedKey = key
             }
         } catch (_: Throwable) {
         }
     }
 
     /**
-     * When user is not connected to Wi-Fi yet, scans for any open/MANUU campus Wi-Fi,
-     * registers high-priority OS suggestions (Android 10+) or connects directly (Android 7-9).
+     * When user is not connected to Wi-Fi yet (or disconnected after moving), scans for any
+     * known campus / MANUU / open Wi-Fi, registers high-priority OS suggestions (Android 10+)
+     * or connects directly (Android 7-9).
      */
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
     fun suggestOrConnectCampusWifiWhenDisconnected(
         context: Context,
+        triggerNewScan: Boolean = true,
+        fallbackKnownSsids: Set<String> = emptySet(),
+        forceSuggestionRefresh: Boolean = false,
         isCampusSsid: (String) -> Boolean
     ): ScannedWifiNetwork? {
-        val scanned = scanAvailableNetworks(context, triggerNewScan = true)
-        if (scanned.isEmpty()) return null
-
-        val preferred = scanned.firstOrNull { isCampusSsid(it.ssid) && it.isOpenNetwork }
-            ?: scanned.firstOrNull { it.isOpenNetwork }
-            ?: scanned.firstOrNull()
-            ?: return null
-
+        val scanned = scanAvailableNetworks(context, triggerNewScan = triggerNewScan)
         val campusOrOpen = scanned.filter {
-            (isCampusSsid(it.ssid) || it.isOpenNetwork)
+            isCampusSsid(it.ssid) || it.isOpenNetwork
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && campusOrOpen.isNotEmpty()) {
-            registerPrioritizedCampusSuggestions(context, campusOrOpen) { true }
-        } else {
+
+        val preferred = campusOrOpen.firstOrNull { isCampusSsid(it.ssid) && it.isOpenNetwork }
+            ?: campusOrOpen.firstOrNull { it.isOpenNetwork }
+            ?: scanned.firstOrNull()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (campusOrOpen.isNotEmpty() || fallbackKnownSsids.isNotEmpty()) {
+                registerPrioritizedCampusSuggestions(
+                    context = context,
+                    scanned = campusOrOpen,
+                    fallbackKnownSsids = fallbackKnownSsids,
+                    forceRefresh = forceSuggestionRefresh
+                ) { ssid -> isCampusSsid(ssid) || campusOrOpen.any { it.ssid == ssid } }
+            }
+        } else if (preferred != null) {
             requestSwitchToNetwork(context, preferred)
         }
         return preferred

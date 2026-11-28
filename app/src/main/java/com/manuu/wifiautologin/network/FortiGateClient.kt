@@ -44,10 +44,10 @@ class FortiGateClient(
 
     private val client: OkHttpClient by lazy {
         val builder = OkHttpClient.Builder()
-            .connectTimeout(2, TimeUnit.SECONDS)
-            .readTimeout(2500, TimeUnit.MILLISECONDS)
-            .writeTimeout(2500, TimeUnit.MILLISECONDS)
-            .callTimeout(5, TimeUnit.SECONDS)
+            .connectTimeout(1500, TimeUnit.MILLISECONDS)
+            .readTimeout(2000, TimeUnit.MILLISECONDS)
+            .writeTimeout(2000, TimeUnit.MILLISECONDS)
+            .callTimeout(3000, TimeUnit.MILLISECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
 
@@ -62,12 +62,12 @@ class FortiGateClient(
                     if (Regex("""^\d{1,3}(\.\d{1,3}){3}$""").matches(hostname)) {
                         return listOf(InetAddress.getByName(hostname))
                     }
-                    // Strictly bound Wi-Fi DNS lookup to 1.5s so blocked campus DNS never stalls login.
+                    // Strictly bound Wi-Fi DNS lookup to 1.2s so blocked campus DNS never stalls login.
                     val future = DNS_EXECUTOR.submit(Callable {
                         wifiNetwork.getAllByName(hostname).toList()
                     })
                     return try {
-                        future.get(1500, TimeUnit.MILLISECONDS)
+                        future.get(1200, TimeUnit.MILLISECONDS)
                     } catch (t: Throwable) {
                         future.cancel(true)
                         throw UnknownHostException("Wi-Fi DNS timeout for $hostname")
@@ -76,6 +76,13 @@ class FortiGateClient(
             })
         }
         builder.build()
+    }
+
+    fun cancelPendingRequests() {
+        try {
+            client.dispatcher.cancelAll()
+        } catch (_: Throwable) {
+        }
     }
 
     fun logout(savedLogoutUrl: String?, savedKeepAliveUrl: String?): Boolean {

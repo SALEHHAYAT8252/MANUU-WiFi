@@ -7,6 +7,7 @@ import com.manuu.wifiautologin.network.FortiGateClient
 import com.manuu.wifiautologin.network.WifiNetworkProvider
 import com.manuu.wifiautologin.network.WifiScannerHelper
 import com.manuu.wifiautologin.worker.KeepAliveWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -40,6 +42,12 @@ object WifiAuthController {
     private var activeCheckJob: Job? = null
     private var lastSignalScanAtMs: Long = 0L
     private var lastCheckStartAtMs: Long = 0L
+
+    @Volatile
+    private var authGeneration: Long = 0L
+
+    @Volatile
+    private var activeClient: FortiGateClient? = null
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -84,12 +92,19 @@ object WifiAuthController {
             return
         }
 
+        val gen = ++authGeneration
         credentialsRejected = false
+        activeClient?.cancelPendingRequests()
+        activeCheckJob?.cancel()
+
         prefs.serviceEnabled = true
         publish(appContext, SecurePrefs.STATE_WORKING, "Connecting...", true, prefs.sessionExpiresAtTimestamp)
 
         scheduleBackgroundKeepers(appContext)
-        triggerAsyncCheck(appContext, delayMs = 0L, silentIfActive = false)
+        lastCheckStartAtMs = System.currentTimeMillis()
+        activeCheckJob = scope.launch {
+            runCheckBlocking(appContext, silentIfActive = false, expectedGeneration = gen)
+        }
     }
 
     fun forceReconnectWithNewCredentials(context: Context) {
@@ -103,21 +118,36 @@ object WifiAuthController {
         val oldLogoutUrl = prefs.logoutUrl
         val oldKeepAliveUrl = prefs.keepAliveUrl
 
+        val gen = ++authGeneration
         credentialsRejected = false
+        activeClient?.cancelPendingRequests()
+        activeCheckJob?.cancel()
+
         prefs.serviceEnabled = true
         prefs.clearSessionUrls()
         publish(appContext, SecurePrefs.STATE_WORKING, "Connecting...", true, 0L)
         scheduleBackgroundKeepers(appContext)
 
-        activeCheckJob?.cancel()
+        lastCheckStartAtMs = System.currentTimeMillis()
         activeCheckJob = scope.launch {
             try {
-                val wifiNetwork = WifiNetworkProvider.findActiveWifiNetwork(appContext)
-                if (wifiNetwork != null && (!oldLogoutUrl.isNullOrBlank() || !oldKeepAliveUrl.isNullOrBlank())) {
-                    FortiGateClient(wifiNetwork, SecurePrefs.PORTAL_BASE_URL)
-                        .logout(oldLogoutUrl, oldKeepAliveUrl)
+                mutex.withLock {
+                    if (gen != authGeneration || !SecurePrefs(appContext).serviceEnabled) return@withLock
+                    val wifiNetwork = WifiNetworkProvider.findActiveWifiNetwork(appContext)
+                    if (wifiNetwork != null && (!oldLogoutUrl.isNullOrBlank() || !oldKeepAliveUrl.isNullOrBlank())) {
+                        val logoutClient = FortiGateClient(wifiNetwork, SecurePrefs.PORTAL_BASE_URL)
+                        activeClient = logoutClient
+                        try {
+                            logoutClient.logout(oldLogoutUrl, oldKeepAliveUrl)
+                        } finally {
+                            if (activeClient === logoutClient) activeClient = null
+                        }
+                    }
                 }
-                runCheckBlocking(appContext, silentIfActive = false)
+                if (gen != authGeneration || !SecurePrefs(appContext).serviceEnabled) return@launch
+                runCheckBlocking(appContext, silentIfActive = false, expectedGeneration = gen)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
             }
         }
@@ -130,7 +160,10 @@ object WifiAuthController {
             return
         }
 
+        authGeneration++
         credentialsRejected = false
+        activeClient?.cancelPendingRequests()
+        activeClient = null
         activeCheckJob?.cancel()
         activeCheckJob = null
 
@@ -154,17 +187,76 @@ object WifiAuthController {
     ) {
         val appContext = context.applicationContext
         val now = System.currentTimeMillis()
-        if (mutex.isLocked || (activeCheckJob?.isActive == true && now - lastCheckStartAtMs < 2500L)) {
+        if (mutex.isLocked || (activeCheckJob?.isActive == true && now - lastCheckStartAtMs < 1500L)) {
             return
         }
+        val gen = authGeneration
         lastCheckStartAtMs = now
         activeCheckJob = scope.launch {
             try {
                 if (delayMs > 0L) {
                     kotlinx.coroutines.delay(delayMs)
                 }
-                runCheckBlocking(appContext, silentIfActive = silentIfActive)
+                if (gen != authGeneration || !SecurePrefs(appContext).serviceEnabled) return@launch
+                runCheckBlocking(appContext, silentIfActive = silentIfActive, expectedGeneration = gen)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun handleWifiDisconnected(context: Context) {
+        val appContext = context.applicationContext
+        val prefs = SecurePrefs(appContext)
+        if (!prefs.serviceEnabled) return
+
+        val knownSsids = prefs.getKnownCampusSsids()
+        val suggested = if (WifiScannerHelper.hasLocationPermission(appContext)) {
+            WifiScannerHelper.suggestOrConnectCampusWifiWhenDisconnected(
+                context = appContext,
+                triggerNewScan = true,
+                fallbackKnownSsids = knownSsids,
+                forceSuggestionRefresh = true
+            ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
+        } else {
+            null
+        }
+
+        val statusMsg = if (suggested != null) {
+            "Wi-Fi disconnected — connecting to ${suggested.ssid} (${suggested.bandLabel})..."
+        } else {
+            "Wi-Fi disconnected — searching for campus Wi-Fi..."
+        }
+        publish(appContext, SecurePrefs.STATE_ERROR, statusMsg, true, 0L)
+        if (suggested != null) {
+            _uiState.update { it.copy(strongerSuggestion = suggested) }
+        }
+    }
+
+    fun onDisconnectedScanAvailable(context: Context) {
+        val appContext = context.applicationContext
+        val prefs = SecurePrefs(appContext)
+        if (!prefs.serviceEnabled) return
+        if (WifiNetworkProvider.findActiveWifiNetwork(appContext) != null) return
+
+        val knownSsids = prefs.getKnownCampusSsids()
+        val suggested = WifiScannerHelper.suggestOrConnectCampusWifiWhenDisconnected(
+            context = appContext,
+            triggerNewScan = false,
+            fallbackKnownSsids = knownSsids,
+            forceSuggestionRefresh = false
+        ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
+
+        if (suggested != null) {
+            val signalInfo = buildSignalSummary(appContext, suggested)
+            _uiState.update { cur ->
+                cur.copy(
+                    statusText = "Wi-Fi disconnected — available: ${suggested.ssid} (${suggested.bandLabel})",
+                    wifiSignalText = signalInfo.first,
+                    isLowSignal = signalInfo.second,
+                    strongerSuggestion = suggested
+                )
             }
         }
     }
@@ -178,13 +270,16 @@ object WifiAuthController {
         scope.launch {
             try {
                 val prefs = SecurePrefs(appContext)
+                val knownSsids = prefs.getKnownCampusSsids()
                 val current = WifiScannerHelper.getCurrentWifiStatus(appContext)
                 var stronger: WifiScannerHelper.ScannedWifiNetwork? = null
 
                 if (current == null && WifiScannerHelper.hasLocationPermission(appContext)) {
                     // Disconnected: proactively suggest strongest campus/open Wi-Fi.
                     stronger = WifiScannerHelper.suggestOrConnectCampusWifiWhenDisconnected(
-                        appContext
+                        context = appContext,
+                        triggerNewScan = true,
+                        fallbackKnownSsids = knownSsids
                     ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
                 }
 
@@ -192,9 +287,11 @@ object WifiAuthController {
                 if (onCampusWifi && WifiScannerHelper.hasLocationPermission(appContext)) {
                     val scanned = WifiScannerHelper.scanAvailableNetworks(appContext, triggerNewScan = true)
                     WifiScannerHelper.registerPrioritizedCampusSuggestions(
-                        appContext,
-                        scanned
-                    ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
+                        context = appContext,
+                        scanned = scanned,
+                        fallbackKnownSsids = knownSsids,
+                        isCampusSsid = { ssid -> prefs.isKnownOrManuuSsid(ssid) }
+                    )
 
                     if (current!!.isLowSignal || current.frequencyMhz < 4900) {
                         stronger = WifiScannerHelper.findStrongerAlternative(
@@ -207,21 +304,28 @@ object WifiAuthController {
                     }
                 }
                 val signalInfo = buildSignalSummary(appContext, stronger)
-                val cur = _uiState.value
-                _uiState.value = cur.copy(
-                    wifiSignalText = signalInfo.first,
-                    isLowSignal = onCampusWifi && signalInfo.second,
-                    strongerSuggestion = stronger
-                )
+                _uiState.update { cur ->
+                    cur.copy(
+                        wifiSignalText = signalInfo.first,
+                        isLowSignal = onCampusWifi && signalInfo.second,
+                        strongerSuggestion = stronger
+                    )
+                }
             } catch (_: Throwable) {
             }
         }
     }
 
-    suspend fun runCheckBlocking(context: Context, silentIfActive: Boolean = false) {
+    suspend fun runCheckBlocking(
+        context: Context,
+        silentIfActive: Boolean = false,
+        expectedGeneration: Long? = null
+    ) {
         val appContext = context.applicationContext
         mutex.withLock {
+            var localClient: FortiGateClient? = null
             try {
+                if (expectedGeneration != null && expectedGeneration != authGeneration) return
                 val prefs = SecurePrefs(appContext)
                 if (!prefs.serviceEnabled || !prefs.hasCredentials()) return
 
@@ -229,7 +333,10 @@ object WifiAuthController {
                 if (wifiNetwork == null) {
                     val suggested = if (WifiScannerHelper.hasLocationPermission(appContext)) {
                         WifiScannerHelper.suggestOrConnectCampusWifiWhenDisconnected(
-                            appContext
+                            context = appContext,
+                            triggerNewScan = true,
+                            fallbackKnownSsids = prefs.getKnownCampusSsids(),
+                            forceSuggestionRefresh = true
                         ) { ssid -> prefs.isKnownOrManuuSsid(ssid) }
                     } else {
                         null
@@ -264,6 +371,8 @@ object WifiAuthController {
                     wifiNetwork = wifiNetwork,
                     portalBaseUrl = SecurePrefs.PORTAL_BASE_URL
                 )
+                localClient = client
+                activeClient = client
 
                 val outcome = client.ensureConnectedAndKeepAlive(
                     username = prefs.username,
@@ -271,6 +380,7 @@ object WifiAuthController {
                     savedKeepAliveUrl = prefs.keepAliveUrl
                 )
 
+                if (expectedGeneration != null && expectedGeneration != authGeneration) return
                 if (!prefs.serviceEnabled) return
 
                 when (outcome) {
@@ -310,7 +420,10 @@ object WifiAuthController {
                         publish(appContext, SecurePrefs.STATE_ERROR, outcome.reason, false, 0L)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
+                if (expectedGeneration != null && expectedGeneration != authGeneration) return
                 val prefs = SecurePrefs(appContext)
                 if (prefs.serviceEnabled) {
                     publish(
@@ -320,6 +433,10 @@ object WifiAuthController {
                         false,
                         0L
                     )
+                }
+            } finally {
+                if (activeClient === localClient) {
+                    activeClient = null
                 }
             }
         }

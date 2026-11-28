@@ -21,6 +21,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.manuu.wifiautologin.R
 import com.manuu.wifiautologin.data.SecurePrefs
+import com.manuu.wifiautologin.network.WifiNetworkProvider
 import com.manuu.wifiautologin.network.WifiScannerHelper
 import com.manuu.wifiautologin.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -44,15 +45,23 @@ class WifiKeepAliveService : Service() {
 
     private var periodicJob: Job? = null
     private var stateObserverJob: Job? = null
+    private var disconnectedRecoveryJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var wifiBroadcastReceiver: BroadcastReceiver? = null
     private var lastLinkSignature: String? = null
     private var lastBssid: String? = null
     private var createdAtMs: Long = 0L
 
+    @Volatile
+    private var hadWifiOnCreate: Boolean = false
+
+    @Volatile
+    private var wasLostRecently: Boolean = false
+
     override fun onCreate() {
         super.onCreate()
         createdAtMs = System.currentTimeMillis()
+        hadWifiOnCreate = WifiNetworkProvider.findActiveWifiNetwork(this) != null
         prefs = SecurePrefs(this)
         createNotificationChannel()
         registerWifiCallback()
@@ -81,6 +90,7 @@ class WifiKeepAliveService : Service() {
     override fun onDestroy() {
         unregisterWifiCallback()
         unregisterWifiBroadcastReceiver()
+        disconnectedRecoveryJob?.cancel()
         periodicJob?.cancel()
         stateObserverJob?.cancel()
         serviceScope.cancel()
@@ -146,12 +156,20 @@ class WifiKeepAliveService : Service() {
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                disconnectedRecoveryJob?.cancel()
                 if (!prefs.serviceEnabled) return
-                // Ignore the immediate callback fired right when service registers.
-                if (System.currentTimeMillis() - createdAtMs < 3000L) return
+                val recoveredFromDisconnect = wasLostRecently || !hadWifiOnCreate
+                wasLostRecently = false
+                hadWifiOnCreate = true
+                // Skip only the initial duplicate callback if service already started while connected.
+                if (!recoveredFromDisconnect && System.currentTimeMillis() - createdAtMs < 1500L) return
                 WifiAuthController.credentialsRejected = false
-                WifiAuthController.triggerAsyncCheck(this@WifiKeepAliveService, delayMs = 300L)
-                WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
+                WifiAuthController.triggerAsyncCheck(
+                    this@WifiKeepAliveService,
+                    delayMs = if (recoveredFromDisconnect) 250L else 300L,
+                    silentIfActive = !recoveredFromDisconnect
+                )
+                WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService, force = recoveredFromDisconnect)
             }
 
             override fun onCapabilitiesChanged(
@@ -184,6 +202,10 @@ class WifiKeepAliveService : Service() {
             override fun onLost(network: Network) {
                 lastLinkSignature = null
                 lastBssid = null
+                wasLostRecently = true
+                if (prefs.serviceEnabled) {
+                    startDisconnectedRecoveryLoop()
+                }
             }
         }
 
@@ -191,6 +213,28 @@ class WifiKeepAliveService : Service() {
         try {
             cm.registerNetworkCallback(request, callback)
         } catch (_: Throwable) {
+        }
+    }
+
+    private fun startDisconnectedRecoveryLoop() {
+        disconnectedRecoveryJob?.cancel()
+        disconnectedRecoveryJob = serviceScope.launch {
+            // Brief grace period in case Android immediately roams to another BSSID.
+            delay(1500L)
+            if (!prefs.serviceEnabled) return@launch
+            if (WifiNetworkProvider.findActiveWifiNetwork(this@WifiKeepAliveService) != null) return@launch
+
+            WifiScannerHelper.triggerWifiScanIfPermitted(this@WifiKeepAliveService, minIntervalMs = 2000L)
+            WifiAuthController.handleWifiDisconnected(this@WifiKeepAliveService)
+
+            val retryDelaysMs = longArrayOf(4000L, 6000L, 10_000L, 15_000L, 20_000L)
+            for (waitMs in retryDelaysMs) {
+                delay(waitMs)
+                if (!isActive || !prefs.serviceEnabled) return@launch
+                if (WifiNetworkProvider.findActiveWifiNetwork(this@WifiKeepAliveService) != null) return@launch
+                WifiScannerHelper.triggerWifiScanIfPermitted(this@WifiKeepAliveService, minIntervalMs = 3500L)
+                WifiAuthController.onDisconnectedScanAvailable(this@WifiKeepAliveService)
+            }
         }
     }
 
@@ -202,6 +246,15 @@ class WifiKeepAliveService : Service() {
                     WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
                         checkForBssidRoam()
                     }
+                    WifiManager.SCAN_RESULTS_AVAILABLE_ACTION -> {
+                        if (WifiNetworkProvider.findActiveWifiNetwork(this@WifiKeepAliveService) == null) {
+                            serviceScope.launch {
+                                WifiAuthController.onDisconnectedScanAvailable(this@WifiKeepAliveService)
+                            }
+                        } else {
+                            WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
+                        }
+                    }
                     WifiManager.RSSI_CHANGED_ACTION -> {
                         WifiAuthController.evaluateWifiHealthAsync(this@WifiKeepAliveService)
                     }
@@ -211,6 +264,7 @@ class WifiKeepAliveService : Service() {
         wifiBroadcastReceiver = receiver
         val filter = IntentFilter().apply {
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+            addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
             addAction(WifiManager.RSSI_CHANGED_ACTION)
         }
         try {

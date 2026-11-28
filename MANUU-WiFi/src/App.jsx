@@ -21,8 +21,8 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.2.1',
-    versionCode: 13,
+    version: '1.2.2',
+    versionCode: 14,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +30,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Removed REQUEST_INSTALL_PACKAGES permission and enabled v1/v2/v3 APK signing to reduce Play Protect warnings.'
+    'Fixed Stop-then-Login/Save Credential flicker & delay, and added automatic Wi-Fi disconnect/roam scanning and reconnection.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');

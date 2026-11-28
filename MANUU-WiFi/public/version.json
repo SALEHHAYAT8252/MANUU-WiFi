@@ -1,7 +1,7 @@
 {
-  "versionCode": 13,
-  "versionName": "1.2.1",
+  "versionCode": 14,
+  "versionName": "1.2.2",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
   "windowsUrl": "https://manuuwifi.vercel.app/MANUU-WiFi-Windows.zip",
-  "notes": "Removed REQUEST_INSTALL_PACKAGES permission and enabled v1/v2/v3 APK signing to reduce Play Protect warnings."
+  "notes": "Fixed Stop-then-Login/Save Credential flicker & delay, and added automatic Wi-Fi disconnect/roam scanning and reconnection."
 }
