@@ -1,7 +1,7 @@
 {
-  "versionCode": 11,
-  "versionName": "1.1.9",
+  "versionCode": 12,
+  "versionName": "1.2.0",
   "apkUrl": "https://manuuwifi.vercel.app/MANUU-WiFi.apk",
   "windowsUrl": "https://manuuwifi.vercel.app/MANUU-WiFi-Windows.zip",
-  "notes": "Added automatic online update check, faster login, and Stop/Save Credential fix."
+  "notes": "Fixed endless loading on fresh install, eliminated DNS hangs, and added smart campus Wi-Fi selection."
 }

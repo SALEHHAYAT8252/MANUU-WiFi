@@ -21,8 +21,8 @@ function formatDate(iso) {
 export default function App() {
   const [stats, setStats] = useState({
     count: null,
-    version: '1.1.9',
-    versionCode: 11,
+    version: '1.2.0',
+    versionCode: 12,
     fileName: 'MANUU-WiFi.apk',
     sizeBytes: 0,
     apkAvailable: true,
@@ -30,7 +30,7 @@ export default function App() {
     dbError: ''
   });
   const [releaseNotes, setReleaseNotes] = useState(
-    'Added automatic online update check, faster login, and Stop/Save Credential fix.'
+    'Fixed endless loading on fresh install, eliminated DNS hangs, and added smart campus Wi-Fi selection.'
   );
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');

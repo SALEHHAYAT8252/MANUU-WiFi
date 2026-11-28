@@ -8,6 +8,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
 import java.net.InetAddress
+import java.net.UnknownHostException
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -55,10 +58,19 @@ class FortiGateClient(
             }
             builder.dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> {
-                    return try {
+                    // IP literals never need DNS.
+                    if (Regex("""^\d{1,3}(\.\d{1,3}){3}$""").matches(hostname)) {
+                        return listOf(InetAddress.getByName(hostname))
+                    }
+                    // Strictly bound Wi-Fi DNS lookup to 1.5s so blocked campus DNS never stalls login.
+                    val future = DNS_EXECUTOR.submit(Callable {
                         wifiNetwork.getAllByName(hostname).toList()
-                    } catch (_: Throwable) {
-                        Dns.SYSTEM.lookup(hostname)
+                    })
+                    return try {
+                        future.get(1500, TimeUnit.MILLISECONDS)
+                    } catch (t: Throwable) {
+                        future.cancel(true)
+                        throw UnknownHostException("Wi-Fi DNS timeout for $hostname")
                     }
                 }
             })
@@ -405,12 +417,14 @@ class FortiGateClient(
     companion object {
         private const val MAX_REDIRECT_HOPS = 4
         private const val THREE_HOURS_SECONDS = 3L * 60L * 60L
+        private val DNS_EXECUTOR = Executors.newCachedThreadPool()
 
-        // Standard captive portal probes (no HTTPS redirect ambiguity).
+        // Pure IP probe (1.1.1.1) first skips blocked pre-auth DNS completely,
+        // then standard captive probes with 1.5s DNS cap.
         private val PROBE_URLS = listOf(
+            "http://1.1.1.1/",
             "http://connectivitycheck.gstatic.com/generate_204",
             "http://detectportal.firefox.com/success.txt",
-            "http://www.msftconnecttest.com/connecttest.txt",
             "http://neverssl.com/"
         )
 

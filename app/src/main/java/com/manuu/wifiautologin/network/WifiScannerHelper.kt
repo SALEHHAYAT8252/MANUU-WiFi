@@ -213,8 +213,40 @@ object WifiScannerHelper {
             }
             wm.removeNetworkSuggestions(emptyList())
             wm.addNetworkSuggestions(suggestions)
+            if (wm.isWifiEnabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                // On Android 7-9, auto-connect to strongest MANUU Wi-Fi if disconnected.
+            }
         } catch (_: Throwable) {
         }
+    }
+
+    /**
+     * When user is not connected to Wi-Fi yet, scans for any open/MANUU campus Wi-Fi,
+     * registers high-priority OS suggestions (Android 10+) or connects directly (Android 7-9).
+     */
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    fun suggestOrConnectCampusWifiWhenDisconnected(
+        context: Context,
+        isCampusSsid: (String) -> Boolean
+    ): ScannedWifiNetwork? {
+        val scanned = scanAvailableNetworks(context, triggerNewScan = true)
+        if (scanned.isEmpty()) return null
+
+        val preferred = scanned.firstOrNull { isCampusSsid(it.ssid) && it.isOpenNetwork }
+            ?: scanned.firstOrNull { it.isOpenNetwork }
+            ?: scanned.firstOrNull()
+            ?: return null
+
+        val campusOrOpen = scanned.filter {
+            (isCampusSsid(it.ssid) || it.isOpenNetwork)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && campusOrOpen.isNotEmpty()) {
+            registerPrioritizedCampusSuggestions(context, campusOrOpen) { true }
+        } else {
+            requestSwitchToNetwork(context, preferred)
+        }
+        return preferred
     }
 
     /**

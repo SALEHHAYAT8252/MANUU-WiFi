@@ -5,5 +5,5 @@ using System.Reflection;
 [assembly: AssemblyCompany("Hayat - MANUU")]
 [assembly: AssemblyProduct("MANUU WIFI LOGIN")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 Hayat")]
-[assembly: AssemblyVersion("1.1.9.0")]
-[assembly: AssemblyFileVersion("1.1.9.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]

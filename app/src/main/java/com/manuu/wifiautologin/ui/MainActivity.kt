@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingInstallAfterSettings: AppUpdateManager.UpdateInfo? = null
     private var promptedUpdateCode: Long = -1L
     private var isCheckingUpdate: Boolean = false
+    private var pendingWifiSelectionPrompt: Boolean = false
 
     private val installPermLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -506,10 +507,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dispatchStart(reconnect: Boolean) {
+        pendingWifiSelectionPrompt = true
         if (reconnect) {
             WifiAuthController.forceReconnectWithNewCredentials(this)
         } else {
             WifiAuthController.startOrLogin(this)
+        }
+    }
+
+    private fun openWifiSelectorForDisconnectedState() {
+        val hasLoc = WifiScannerHelper.hasLocationPermission(this)
+        val cachedNetworks = if (hasLoc) {
+            WifiScannerHelper.scanAvailableNetworks(this, triggerNewScan = true)
+        } else {
+            emptyList()
+        }
+        if (cachedNetworks.isNotEmpty()) {
+            Toast.makeText(
+                this,
+                "Select available MANUU Wi-Fi to connect automatically",
+                Toast.LENGTH_SHORT
+            ).show()
+            showWifiPickerDialog()
+        } else {
+            Toast.makeText(
+                this,
+                "Not connected to Wi-Fi — choose a campus network to connect",
+                Toast.LENGTH_LONG
+            ).show()
+            WifiScannerHelper.openSystemWifiPicker(this)
         }
     }
 
@@ -542,10 +568,19 @@ class MainActivity : AppCompatActivity() {
                 if (ui.isLowSignal) R.color.brand_red else R.color.text_secondary
             )
         )
-        binding.btnSelectWifi.text = if (ui.strongerSuggestion != null) {
-            "Switch Wi-Fi"
-        } else {
-            getString(R.string.btn_select_wifi)
+        binding.btnSelectWifi.text = when {
+            ui.needsWifiSelection -> getString(R.string.btn_select_wifi)
+            ui.strongerSuggestion != null -> "Switch Wi-Fi"
+            else -> getString(R.string.btn_select_wifi)
+        }
+
+        if (ui.needsWifiSelection && pendingWifiSelectionPrompt) {
+            pendingWifiSelectionPrompt = false
+            openWifiSelectorForDisconnectedState()
+        } else if (!ui.needsWifiSelection &&
+            (ui.state == SecurePrefs.STATE_ACTIVE || ui.state == SecurePrefs.STATE_IDLE)
+        ) {
+            pendingWifiSelectionPrompt = false
         }
 
         val isConnectedOrConnecting =
