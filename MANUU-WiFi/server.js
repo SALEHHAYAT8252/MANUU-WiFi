@@ -124,6 +124,8 @@ app.get('/api/feedbacks', async (_req, res) => {
         feedbacks: docs.map((d) => ({
           id: String(d._id),
           name: d.name || 'Student',
+          type: d.type === 'issue' ? 'issue' : 'review',
+          platform: d.platform || 'Android',
           rating: d.rating || 5,
           message: d.message || '',
           createdAt: d.createdAt ? new Date(d.createdAt).toISOString() : null
@@ -141,6 +143,8 @@ app.post('/api/feedbacks', async (req, res) => {
   try {
     const name = String(req.body?.name || '').trim().slice(0, 60);
     const message = String(req.body?.message || '').trim().slice(0, 500);
+    const type = String(req.body?.type || 'review').trim().toLowerCase() === 'issue' ? 'issue' : 'review';
+    const platform = String(req.body?.platform || 'Android').trim() || 'Android';
     const rawRating = Number(req.body?.rating);
     const rating = Number.isFinite(rawRating) ? Math.min(5, Math.max(1, Math.round(rawRating))) : 5;
 
@@ -148,16 +152,18 @@ app.post('/api/feedbacks', async (req, res) => {
       return res.status(400).json({ error: 'Please enter your name (at least 2 characters).' });
     }
     if (message.length < 3) {
-      return res.status(400).json({ error: 'Please enter your feedback message.' });
+      return res.status(400).json({ error: 'Please enter your feedback or issue.' });
     }
 
-    const item = { name, rating, message, createdAt: new Date() };
+    const item = { name, type, platform, rating, message, createdAt: new Date() };
     if (dbConnected && feedbackCollection) {
       const inserted = await feedbackCollection.insertOne(item);
       return res.status(201).json({
         feedback: {
           id: String(inserted.insertedId),
           name: item.name,
+          type: item.type,
+          platform: item.platform,
           rating: item.rating,
           message: item.message,
           createdAt: item.createdAt.toISOString()
@@ -169,6 +175,8 @@ app.post('/api/feedbacks', async (req, res) => {
     const memItem = {
       id: String(Date.now()),
       name: item.name,
+      type: item.type,
+      platform: item.platform,
       rating: item.rating,
       message: item.message,
       createdAt: item.createdAt.toISOString()

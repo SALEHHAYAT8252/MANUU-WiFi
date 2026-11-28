@@ -255,10 +255,40 @@ body {
   gap: 14px;
 }
 
-.form-row {
+.type-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.type-pill {
+  border: 1px solid var(--stroke);
+  background: #f8fafc;
+  color: var(--muted);
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.type-pill.active-review {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #065f46;
+}
+
+.type-pill.active-issue {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #b91c1c;
+}
+
+.form-row-3 {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 16px;
+  grid-template-columns: 1.2fr 0.9fr auto;
+  gap: 14px;
   align-items: end;
 }
 
@@ -275,6 +305,7 @@ body {
 }
 
 .form-group input,
+.form-group select,
 .form-group textarea {
   width: 100%;
   border: 1px solid var(--stroke);
@@ -289,6 +320,7 @@ body {
 }
 
 .form-group input:focus,
+.form-group select:focus,
 .form-group textarea:focus {
   border-color: var(--cyan-dark);
   background: #ffffff;
@@ -363,11 +395,19 @@ body {
   cursor: not-allowed;
 }
 
+.feedbacks-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
 .feedbacks-header {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 14px;
 }
 
 .feedbacks-header h2 {
@@ -381,6 +421,28 @@ body {
   font-weight: 800;
   padding: 3px 10px;
   border-radius: 999px;
+}
+
+.filter-tabs {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.filter-tab {
+  border: 1px solid var(--stroke);
+  background: #f8fafc;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.filter-tab.active {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: #ffffff;
 }
 
 .empty-feedback {
@@ -406,14 +468,48 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 6px;
+}
+
+.feedback-meta-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .feedback-author {
   font-weight: 700;
   color: var(--navy);
   font-size: 0.96rem;
+}
+
+.kind-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.kind-review {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.kind-issue {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.platform-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
 }
 
 .feedback-stars {
@@ -446,7 +542,7 @@ body {
 
 @media (max-width: 720px) {
   .features-grid,
-  .form-row {
+  .form-row-3 {
     grid-template-columns: 1fr;
   }
 

@@ -33,7 +33,11 @@ export default function App() {
 
   const [feedbacks, setFeedbacks] = useState([]);
   const [loadingFeedbacks, setLoadingFeedbacks] = useState(true);
+  const [filterTab, setFilterTab] = useState('all');
+
   const [name, setName] = useState('');
+  const [feedbackType, setFeedbackType] = useState('review');
+  const [platform, setPlatform] = useState('Android');
   const [rating, setRating] = useState(5);
   const [message, setMessage] = useState('');
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
@@ -110,7 +114,12 @@ export default function App() {
       return;
     }
     if (cleanMsg.length < 3) {
-      setFeedbackNotice({ type: 'error', text: 'Please write your feedback message.' });
+      setFeedbackNotice({
+        type: 'error',
+        text: feedbackType === 'issue'
+          ? 'Please describe the problem you are facing.'
+          : 'Please write your feedback message.'
+      });
       return;
     }
 
@@ -119,7 +128,13 @@ export default function App() {
       const res = await fetch('/api/feedbacks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: cleanName, rating, message: cleanMsg })
+        body: JSON.stringify({
+          name: cleanName,
+          type: feedbackType,
+          platform,
+          rating,
+          message: cleanMsg
+        })
       });
       const data = await res.json();
       if (!res.ok) {
@@ -131,9 +146,14 @@ export default function App() {
         fetchFeedbacks();
       }
       setName('');
+      setFeedbackType('review');
+      setPlatform('Android');
       setRating(5);
       setMessage('');
-      setFeedbackNotice({ type: 'success', text: 'Thank you! Your feedback has been posted.' });
+      setFeedbackNotice({
+        type: 'success',
+        text: 'Thank you! Your feedback has been submitted.'
+      });
     } catch (err) {
       setFeedbackNotice({
         type: 'error',
@@ -143,6 +163,10 @@ export default function App() {
       setSubmittingFeedback(false);
     }
   }
+
+  const visibleFeedbacks = feedbacks.filter((fb) =>
+    filterTab === 'all' ? true : (fb.type || 'review') === filterTab
+  );
 
   return (
     <div className="page">
@@ -280,15 +304,32 @@ export default function App() {
           </ol>
         </section>
 
-        {/* Feedback Form */}
+        {/* Feedback / Issue Report Form */}
         <section className="feedback-form-card">
-          <h2>Share Your Feedback</h2>
+          <h2>Share Feedback or Report an Issue</h2>
           <p className="section-sub">
-            Tell us how MANUU WiFi works in your room or suggest improvements.
+            Let us know how well MANUU WiFi works for you, or raise any issue you face in your room or device.
           </p>
 
           <form onSubmit={handleSubmitFeedback} className="feedback-form">
-            <div className="form-row">
+            <div className="type-toggle-row">
+              <button
+                type="button"
+                className={`type-pill ${feedbackType === 'review' ? 'active-review' : ''}`}
+                onClick={() => setFeedbackType('review')}
+              >
+                App Working / Review
+              </button>
+              <button
+                type="button"
+                className={`type-pill ${feedbackType === 'issue' ? 'active-issue' : ''}`}
+                onClick={() => setFeedbackType('issue')}
+              >
+                Report a Problem / Issue
+              </button>
+            </div>
+
+            <div className="form-row-3">
               <div className="form-group">
                 <label htmlFor="fb-name">Your Name</label>
                 <input
@@ -299,6 +340,20 @@ export default function App() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="fb-platform">Device</label>
+                <select
+                  id="fb-platform"
+                  value={platform}
+                  onChange={(e) => setPlatform(e.target.value)}
+                >
+                  <option value="Android">Android (.apk)</option>
+                  <option value="Windows">Windows (.exe)</option>
+                  <option value="macOS">MacBook</option>
+                  <option value="Other">Other</option>
+                </select>
               </div>
 
               <div className="form-group">
@@ -320,12 +375,18 @@ export default function App() {
             </div>
 
             <div className="form-group">
-              <label htmlFor="fb-message">Feedback</label>
+              <label htmlFor="fb-message">
+                {feedbackType === 'issue' ? 'Describe the Problem / Issue' : 'Your Feedback'}
+              </label>
               <textarea
                 id="fb-message"
                 rows={3}
                 maxLength={500}
-                placeholder="Write your experience, room/building feedback, or suggestions..."
+                placeholder={
+                  feedbackType === 'issue'
+                    ? 'Mention your phone/laptop model, room/hostel, and what problem happened...'
+                    : 'Write how well MANUU WiFi works in your room or any suggestion...'
+                }
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
               />
@@ -342,28 +403,68 @@ export default function App() {
               className="submit-feedback-btn"
               disabled={submittingFeedback}
             >
-              {submittingFeedback ? 'Submitting...' : 'Submit Feedback'}
+              {submittingFeedback
+                ? 'Submitting...'
+                : feedbackType === 'issue'
+                  ? 'Submit Issue'
+                  : 'Submit Feedback'}
             </button>
           </form>
         </section>
 
         {/* Feedbacks List Section */}
         <section className="feedbacks-section">
-          <div className="feedbacks-header">
-            <h2>Feedbacks</h2>
-            <span className="feedback-count-pill">{feedbacks.length}</span>
+          <div className="feedbacks-top-bar">
+            <div className="feedbacks-header">
+              <h2>Feedbacks</h2>
+              <span className="feedback-count-pill">{feedbacks.length}</span>
+            </div>
+
+            <div className="filter-tabs">
+              <button
+                type="button"
+                className={`filter-tab ${filterTab === 'all' ? 'active' : ''}`}
+                onClick={() => setFilterTab('all')}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                className={`filter-tab ${filterTab === 'review' ? 'active' : ''}`}
+                onClick={() => setFilterTab('review')}
+              >
+                Reviews
+              </button>
+              <button
+                type="button"
+                className={`filter-tab ${filterTab === 'issue' ? 'active' : ''}`}
+                onClick={() => setFilterTab('issue')}
+              >
+                Issues
+              </button>
+            </div>
           </div>
 
           {loadingFeedbacks ? (
             <p className="empty-feedback">Loading feedbacks...</p>
-          ) : feedbacks.length === 0 ? (
-            <p className="empty-feedback">No feedback yet. Be the first to share your experience!</p>
+          ) : visibleFeedbacks.length === 0 ? (
+            <p className="empty-feedback">
+              {feedbacks.length === 0
+                ? 'No feedback yet. Be the first to share your experience!'
+                : 'No entries in this category yet.'}
+            </p>
           ) : (
             <div className="feedback-list">
-              {feedbacks.map((fb) => (
+              {visibleFeedbacks.map((fb) => (
                 <article key={fb.id} className="feedback-item">
                   <div className="feedback-item-top">
-                    <span className="feedback-author">{fb.name}</span>
+                    <div className="feedback-meta-left">
+                      <span className="feedback-author">{fb.name}</span>
+                      <span className={`kind-badge ${fb.type === 'issue' ? 'kind-issue' : 'kind-review'}`}>
+                        {fb.type === 'issue' ? 'Issue' : 'Review'}
+                      </span>
+                      {fb.platform && <span className="platform-tag">{fb.platform}</span>}
+                    </div>
                     <span className="feedback-stars" aria-label={`${fb.rating} out of 5 stars`}>
                       {'★'.repeat(fb.rating)}{'☆'.repeat(5 - fb.rating)}
                     </span>

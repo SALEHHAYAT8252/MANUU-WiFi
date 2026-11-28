@@ -3,7 +3,7 @@ import path from 'path';
 import { COUNTER_DOC_ID, getDownloadsCollection } from './_mongo.js';
 
 const APK_FILENAME = 'MANUU-WiFi.apk';
-const APK_VERSION = '1.1.5';
+const APK_VERSION = '1.1.6';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
